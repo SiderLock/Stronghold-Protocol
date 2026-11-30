@@ -411,3 +411,6 @@ diy 与上游相同）。
 推送与 CI：2026-11-30 已推送 `origin/dev` `f525436e`，GitHub CI run #56 全绿（golden full corpus、tooling、Node 24
 guards、8 个 shard 与 Python 提取器 job）；同日合入 `origin/master` `ce559dee`，master CI run #57 同样全绿。未打包、
 未部署。下一步：按 I006 用新提取器补跑一次 `--only fx --fx-set used`，再决定 0.4.1 / 二十人版本的发布与部署。
+部署：2026-11-30 已把 `a708b65e`（本合并 + AI 准备修复）与重提取的官方特效部署到线上，build `810cf77dd18a` →
+`51745fcd8451`，停机约 10 秒、0 对局，setup 检查与公网 / 首屏核验通过；详见 [DEV-20261130-04](records/2026-11-30-04-deploy-round91.md)。
+下一步：等 0.4.1 发版后同步，再决定二十人版本的打包与公告。
