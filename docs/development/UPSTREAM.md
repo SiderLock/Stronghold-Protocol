@@ -362,3 +362,49 @@ tooling、Node 24 guards、ubuntu / windows 各 4 个 shard）与 `Local extract
 特效 / 开场已于 2026-11-24 用本机客户端提取器补齐，语音 / 干员图 / Spine / 指南页已用 `fetch-assets --add-only` 下载
 （清单缺失引用 2,949 → 24，均为镜像缺口），见 [DEV-20261124-02](records/2026-11-24-02-regulation-local-extract.md)（I006）。
 
+
+## 15. dev 第 91 轮增量同步（2026-11-30）
+
+- 来源：作者 `upstream/dev` `4c623070b`（2026-11-28 21:05:35 +08:00，§37.375「0.4.1 发布前检查」），
+  相对上次合并 `c7cea5a9`（2026-11-24）新增 131 个提交、308 个文件（上游侧 +41,756 / −5,936）。本次开始 HEAD `2766cf7b`。
+  核对结果：最新发布仍是标签 `v0.4.0`（`b6d8b2ef`，2026-11-15），`upstream/master` 仍是 `55f528e9`（发布后一条
+  CI 提交），**没有新版本**；`upstream/dev` 已完成 0.4.1 发布前检查但未打标签（`package.json` 0.4.0、CHANGELOG 仍为
+  Unreleased）。用户 2026-11-30 要求先合入，不等待发版。
+- 内容：规程的官方强化与规则修正（联盟终极按国服实测 §37.353、同盟标准 / 险境 / 绝境改逐回合强化 §37.359、
+  noStack 不叠隐藏层 §37.355、整备区溢出可确认准备 §37.356、六件装备单件上限 §37.357、指挥刷新不吃驻守特殊刷新
+  §37.361）、星熊 S3 真正切割 §37.360、莱塔尼亚二连击 §37.350、卡西米尔Ⅱ与整备区共用库存 uid §37.349、
+  塔露拉 S3 官方弹道 §37.354、官方特效第二 / 三轮（40+ 技能，§37.358 / §37.363–§37.366 / §37.371）、
+  「全能的」可露希尔画布商店（§37.240 与 §37.367–§37.369）、观战席数量改为 `SP_MAX_SPECTATORS` 服务器设置
+  （§37.372）、规程英文 kit 接入 Terra `autochess-kits.json`（§37.374）、召唤物时装、本地提取 Python 3.8 / Windows
+  兼容与打包维护（§37.373 / §37.375）。
+- 方式：在 `dev` 上 `git merge --no-commit --no-ff upstream/dev`（合并基 `c7cea5a9`）；24 个文件冲突按
+  「上游行为为底、回接二十人扩展」逐项解决（合并提交 `b2d59129`）。取舍明细见
+  [DEV-20261130-01](records/2026-11-30-01-upstream-dev-round91.md)。
+- 保留：二十席位（`MAX_SEATS` 20、默认 8）、D010 固定分组卡池 / 装备、D028 私人自选库存（不乘联机或五人组倍数）、
+  D012 并行组内轮选、D013 多轮联防、D032 观战两席（新设置默认 2，与本分支一致）、D033 单独模拟 2 小时重连、
+  D035 同组软避让、D045 AI 共用随机时装、D046 开发功能发布门禁，以及聊天、换座 / 转让房主、公告图片、素材缓存、
+  表情栏、压缩与渲染优化。
+
+适配要点：
+
+- **观战席**：接纳 `SP_MAX_SPECTATORS`（1–8，默认 2）与 `room.maxSpectators`；本分支的房间构造仍按
+  `capacity` / `seatRequests` / `maxAiPerRoom` 建席，`room.spectate` 继续带 `assetCache` 就绪字段。默认值等于 D032 的两席。
+- **画布商店**：上游按主题的 `prefabs.json` / `card.json` / `shop.json` 自动启用；本机尚未提取 `shopdocs`，
+  默认外观与既有主题继续走原商店栏。设置里同时保留本分支的帧率上限、自动调整渲染分辨率。
+- **商店刷新**：`PlayerState.shop` 接入 `refreshSeq` / `specialRefresh` / `specialRefreshCharges`；本分支的 AI 时装
+  初始化保留 `allowBot`。
+- **官方特效**：`skillfx.js` 用上游重写的 `_bound`（朝向槽位、each、track、arrive 等待）并按本分支的 `skinFxKey`
+  改写存在性检查与 `playOn`，时装特效替换仍然生效；`skchr_cetsyr_3` 的两组绑定合成一条。
+- **本地提取**：上游 `--fx-units` / `--fx-add-only` / `nullcontext` 与 3.8 兼容写法，和本分支的 `--fx-keys @file`
+  同时保留；本机需要按新提取器补跑一次 `--only fx --fx-set used`（I006）。
+- **i18n**：上游字符串 + 本分支独有的 263 个键；`i18n.mjs check --all --strict` 四包 2762 条全过。
+
+golden：默认 291、第一期下半 220、第一期上半 218、第二期上半 269 个场景与上游逐字段一致；规程 256 个场景在把
+`initDiyStock` 的 `gd.basePoolCopies` 临时换成 `gd.poolCopies`（上游库存口径）后同样逐字段一致，确认差异只来自
+D028 的私人自选库存。恢复后按本分支重录规程 14 个联机 `matches`，复核全绿（规程 roster / bonds / fields / standins /
+diy 与上游相同）。
+
+验证：五版本 golden 全过；`npm run typecheck` 通过；`npm run lint` 0 error；`node tools/i18n.mjs check --all --strict`
+四包 100%；`node tools/check-imports.mjs` 退出 0（既有 3 条 `sim/nodeData.js` 违规与上游相同）；定向 191 + 149 项通过；
+上游新增的非浏览器测试 389 项中 380 通过、6 项失败均为本机旧特效素材（缺少第 88 轮新增弹道，CI 无本地素材会跳过）、
+3 项跳过。浏览器套件未启用。本机完整 `npm test` 未跑，按约定交 GitHub CI。

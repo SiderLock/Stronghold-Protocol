@@ -26,8 +26,18 @@ export const BOT_PREP_RESERVE_MS = Object.freeze({
   choice: 1000,
 });
 
+/**
+ * 固定分组房间（本分支 6 人以上的容量扩展）里，真人全部准备后留给 AI 完成本轮准备的时间。这些房间常坐十几个
+ * AI 队友，AI 的准备按 8 ms 分片、带整场预演，跑完才 Ready；真人早早点完准备也要陪整轮等到倒计时结束。超过
+ * 这段宽限就按 prepDeadline 的收尾方式替剩下的 AI 收尾（自动选指令 / 个人选择、清掉到期临时整备区、置 Ready），
+ * 本轮随即开始。纯 AI 局、全员托管的局和 ≤5 人的单组房间不在这里处理，保持原来的准备节奏（golden 全在单组）。
+ */
+export const BOT_READY_GRACE_MS = 1500;
+
 export class MatchPrep {
   enterPrep() {
+    this.cancel(this._botReadyGrace);
+    this._botReadyGrace = null;
     this.phase = PHASE.PREP;
     this.sp = null;
     const alive = this.alivePlayers();
@@ -198,14 +208,43 @@ export class MatchPrep {
   maybeEndPrep() {
     if (this.emergencyFrozen) return;
     if (this.phase !== PHASE.PREP || this._prepEndQueued) return;
-    const allReady = () => { const alive = this.alivePlayers(); return alive.length > 0 && alive.every((p) => p.ready); };
-    if (!allReady()) return;
+    const alive = this.alivePlayers();
+    if (!alive.length) return;
+    if (alive.every((p) => p.ready)) { this.queuePrepEnd(); return; }
+    // 固定分组房间：真人全部准备后，不再让整轮等 AI 的分片预演走完倒计时。给 AI 一小段宽限，然后按 prepDeadline
+    // 的收尾方式结束本轮。只有真正的多组对局（6 人以上）且至少有一名未托管的真人在座时才这样；纯 AI 局、全员
+    // 托管的局和官方 golden 覆盖的单组房间保持原节奏。
+    if ((this.poolGroups?.length || 0) < 2 || this._botReadyGrace) return;
+    const humans = alive.filter((p) => !p.botControlled);
+    if (!humans.length || !humans.every((p) => p.ready)) return;
+    const round = this.round;
+    this._botReadyGrace = this.later(BOT_READY_GRACE_MS, () => {
+      this._botReadyGrace = null;
+      if (this.phase !== PHASE.PREP || this.round !== round) return;
+      const cur = this.alivePlayers();
+      const seated = cur.filter((p) => !p.botControlled);
+      if (!seated.length || !seated.every((p) => p.ready)) return;
+      for (const ps of cur) {
+        if (ps.ready) continue;
+        ps.autoPickCommands();
+        this.autoPickPersonalChoice(ps, 'random');
+        ps.resolveTemp();
+        ps.ready = true;
+        ps.dirty();
+      }
+      this.queuePrepEnd();
+    }, { work: 'bot' });
+  }
+
+  /** End the prep once every alive seat is Ready (the deadline stays armed until the phase really ends). */
+  queuePrepEnd() {
+    if (this._prepEndQueued) return;
     const round = this.round;
     this._prepEndQueued = true;
     // the prep deadline stays armed until the phase really ends: a player may un-ready before this runs
     this.later(0, () => {
       this._prepEndQueued = false;
-      if (this.phase === PHASE.PREP && this.round === round && allReady()) this.endPrep();
+      if (this.phase === PHASE.PREP && this.round === round && this.alivePlayers().every((p) => p.ready)) this.endPrep();
     });
   }
 
@@ -224,11 +263,18 @@ export class MatchPrep {
 
   endPrep() {
     if (this.phase !== PHASE.PREP) return;
+    this.cancel(this._botReadyGrace);
+    this._botReadyGrace = null;
     // rehearsals still waiting for a host's answer die with the prep: their bots place the default layout, a late answer
     // is ignored (Match._takeOverRehearsal / MatchRehearsal) and nothing of them runs after the phase ended
     this._cancelRehearsal();
     this.setDeadline(0);
     const alive = this.alivePlayers();
+    // The temp pieces due at this prep go before the <休整期结束时> effects however the prep ends (§37.356): the
+    // deadline already resolved every seat that was not ready, and a 规程 seat that readied with overflow after the
+    // cleanup confirmation must not carry them into a prep-end merge, a carried item's prep-end grant or a hand-count
+    // gate. What arrives during the effects is due at the next prep (_tempDueNow) and stays.
+    for (const ps of alive) ps.resolveTemp();
     for (const ps of alive) this.dispatch(ps, 'onPrepEnd', { round: this.round });
     for (const ps of alive) ps.endPrep();
     const r = this.round;
