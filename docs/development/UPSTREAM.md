@@ -408,3 +408,6 @@ diy 与上游相同）。
 四包 100%；`node tools/check-imports.mjs` 退出 0（既有 3 条 `sim/nodeData.js` 违规与上游相同）；定向 191 + 149 项通过；
 上游新增的非浏览器测试 389 项中 380 通过、6 项失败均为本机旧特效素材（缺少第 88 轮新增弹道，CI 无本地素材会跳过）、
 3 项跳过。浏览器套件未启用。本机完整 `npm test` 未跑，按约定交 GitHub CI。
+推送与 CI：2026-11-30 已推送 `origin/dev` `f525436e`，GitHub CI run #56 全绿（golden full corpus、tooling、Node 24
+guards、8 个 shard 与 Python 提取器 job）；同日合入 `origin/master` `ce559dee`，master CI run #57 同样全绿。未打包、
+未部署。下一步：按 I006 用新提取器补跑一次 `--only fx --fx-set used`，再决定 0.4.1 / 二十人版本的发布与部署。
