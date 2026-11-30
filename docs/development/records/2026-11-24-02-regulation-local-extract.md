@@ -86,3 +86,7 @@
 - 官方主题也试了一次：`--only theme` 只从客户端拿到 `ac_n_initial`（222 个文件、25 个重绘槽，缩略图 / 预览与颜色
   有告警），`ac_n_iron` / `ac_s_closur` 的 bundle 不在这份客户端里；产物在 `out/local-extract/themes/`（git 忽略的
   scratch，未安装、未提交）。
+
+2026-11-30（第 91 轮合并后）：用合并后的提取器做了完整 `--only fx --fx-set used` 重提取；本记录的特效条目数
+（22,489 条 / 12,394 prefab）是多次增量累积的口径，已被按当前引用重算的 used 集取代（10,795 条 / 5,490 prefab），
+见 [DEV-20261130-03](2026-11-30-03-fx-reextract.md)。

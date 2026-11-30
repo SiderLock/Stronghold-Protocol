@@ -78,4 +78,7 @@ D012 并行轮选、D013 多轮联防、D033 重连、D035 软避让、D046 门�
 
 ## 后续补充
 
-（待补）推送 `origin/dev` 与 CI 结果。
+2026-11-30 已推送 `origin/dev` `f525436e`。GitHub CI run #56 全绿：golden full corpus、tooling（lint / imports /
+typecheck）、Node 24 guards 与 ubuntu / windows 各 4 个 shard 全部 success，`Local extractor Python compatibility`
+#33 也 success。同日按用户要求合入 main：`origin/master` `ce559dee`（Merge dev），CI run #57 全绿；未打包、未部署。
+本文档的后续补记在 `dev` 上另行提交，`master` 的 `ce559dee` 早于该补记。
