@@ -234,8 +234,7 @@ export function mergeFlyOps(base, peek) {
  * Exported for the bond popup's ‹ › (bondPopupNav) and the UI tests.
  */
 export function flyBondList(bonds, lookup = (id) => data.lookup('bonds', id)) {
-  return sortBonds(Array.isArray(bonds) ? bonds : [], lookup)
-    .filter((b) => !b.off && (b.active || b.count > 0 || b.layers > 0));
+  return stripBondList(bonds, lookup).filter((b) => !b.off);
 }
 
 /**
