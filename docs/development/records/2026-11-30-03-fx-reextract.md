@@ -55,4 +55,6 @@
 
 ## 后续补充
 
-（待补）
+2026-11-30 已推送 `origin/dev` `a5fa07e9`。CI run #59 第一次在 `windows-latest shard 0` 失败（本次只改文档；
+同一 shard 在 #58 与重跑中均通过，按偶发处理），重跑 attempt 2 全绿：golden full corpus、tooling、Node 24
+guards、8 个 shard 与 `Local extractor Python compatibility` #36 全部 success。素材仍只在本机，未部署。
