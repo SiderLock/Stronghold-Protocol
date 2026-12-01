@@ -26,6 +26,14 @@
 // plate's label under its glyph, the two cards' tops apart — and in the review of that, the same shapes with one card's
 // name and one plate's label made longer in the page, the cards' tops and bottoms; a Japanese line starting with a small
 // kana or ー; every one of the 21 tips, stepped through with the pager).
+// 规程 (§37.397–§37.399, §37.402): the 个人模拟 | 联合模拟 switch (联合模拟 at first, remembered across a reload) above
+// 极速模拟 + 独立模拟, or 同盟模拟 alone as the bright slab (the owner dropped 搜寻队友), the plate named 物资调配处, the
+// 规程 banner of 成就统计; 独立模拟's 请选择模拟难度 lists 规程等级 20 → 1 with the remembered one chosen, focused and in
+// the middle of the list (↑ / Home choose and remember, Esc returns the focus to the slab), 极速模拟 its one row; 同盟模拟
+// → 创建同盟 makes the room, whose top-bar button reads 物资调配处 and whose pill opens the same picker (终极 → 标准) with
+// 确认; on the phones 844×390 and 667×375 the hub, the solo picker, 选择同盟方式 and the start plate stay in view. With
+// 设置「经典界面」 on, the 规程 lobby keeps the classic cards, 选择模拟协议 with its numbered cells and 干员调配, until the
+// switch in 设置 → 外观 is turned off.
 // The other doctors' read-only view: test/ui/room-settings.e2e.test.js.
 // Every page must finish with zero console errors / page errors / failed requests. Screenshots: test/e2e/out/lobby-hub-*.png
 
@@ -59,7 +67,11 @@ describe('hub lobby (real server, headless Chrome)', { skip: !ENABLED && 'set SP
   });
   after(async () => { await browser?.close(); await srv?.close(); });
 
-  async function open({ w = 1920, h = 1080, touch = false, lang = null, textSize = null } = {}) {
+  /**
+   * `version`: the lobby's version for this browser (`sp.pref.lobby.version`, written once: a pick in the page survives a
+   * reload); `settings`: a stored 设置 profile (with `textSize` when that is given too).
+   */
+  async function open({ w = 1920, h = 1080, touch = false, lang = null, textSize = null, version = null, settings = null } = {}) {
     const ctx = await browser.createBrowserContext();
     const page = await ctx.newPage();
     await page.setViewport({ width: w, height: h, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 });
@@ -75,12 +87,13 @@ describe('hub lobby (real server, headless Chrome)', { skip: !ENABLED && 'set SP
       problems.push(`requestfailed: ${r.url()} ${err}`);
     });
     page.on('response', (r) => { if (r.status() >= 400) problems.push(`http ${r.status()}: ${r.url()}`); });
-    await page.evaluateOnNewDocument((l, ts) => {
+    await page.evaluateOnNewDocument((l, ts, v, set) => {
       localStorage.setItem('sp.name', '大厅测试');
       sessionStorage.setItem('sp.entered', '1');
       if (l) localStorage.setItem('sp.pref.lang', JSON.stringify(l));
-      if (ts) localStorage.setItem('sp.pref.settings', JSON.stringify({ textSize: ts }));
-    }, lang, textSize);
+      if (ts || set) localStorage.setItem('sp.pref.settings', JSON.stringify({ ...(set || {}), ...(ts ? { textSize: ts } : {}) }));
+      if (v && localStorage.getItem('sp.pref.lobby.version') == null) localStorage.setItem('sp.pref.lobby.version', JSON.stringify(v));
+    }, lang, textSize, version, settings);
     await seedReleaseRead(page);
     await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => globalThis.__SP__?.store.get().connection.status === 'online' && !!document.querySelector('.lobby-screen .hub-entries'), { timeout: 30000 });
@@ -294,6 +307,7 @@ describe('hub lobby (real server, headless Chrome)', { skip: !ENABLED && 'set SP
       await page.waitForSelector('.modal__box.achv [data-testid="achievement-dialog"]', { visible: true });
       await settle(page);
       assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.modal__box.achv')), true, 'the focus is in the window');
+      assert.equal(await page.$('.modal__box.achv.achv--reg'), null, '盟约 keeps ALLIANCE 卫戍协议：盟约 (规程\'s banner: §37.399)');
       await page.screenshot({ path: path.join(OUT, 'lobby-hub-achievements.png') });
       await escape(page);
       await page.waitForSelector('.modal', { hidden: true });
@@ -301,6 +315,329 @@ describe('hub lobby (real server, headless Chrome)', { skip: !ENABLED && 'set SP
       await press(page, '.modal__box.achv .achv__more');
       await page.waitForSelector('.st .st-tab', { visible: true, timeout: 15000 });
       assert.equal(await page.$('.modal__box.achv'), null, 'the window gives way to 统计数据');
+      assert.deepEqual(problems, []);
+    } finally { await ctx.close(); }
+  });
+
+  // ---- 规程's official screens (§37.397–§37.399, the owner's recordings of 2026-11-30) and 设置「经典界面」 ----
+  const REG = 'act3autochess@V3_1';
+  /** 规程's data on the page: the lobby's version loaded and checked. */
+  const regReady = (page) => page.waitForFunction((v) => globalThis.__SP__?.data.get('config')?.version?.id === v, { timeout: 30000 }, REG);
+  /** Waits out the official screens' entrances too (rp-*: the hologram, the banner), not the looping flicker and pulse. */
+  const settleReg = (page) => page.waitForFunction(() => !document.getAnimations()
+    .some((a) => /^(tr|ps|rp)-/.test(String(a.animationName)) && a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity));
+  /**
+   * fit() for the official screens: the hologram (.rp-holo — its grid and pieces run past the stage on purpose, clipped)
+   * and the drawn backdrops may leave the viewport; nothing else may, and the dialog body never scrolls.
+   */
+  const regFit = async (page) => { await settleReg(page); return page.evaluate(() => {
+    const out = [];
+    const skip = '.rp-holo, .rp-holo *, .rp-bg, .rp-bg *'; // (the dialogs are drawn inside the lobby screen)
+    for (const el of document.querySelectorAll(`.lobby-screen *:not(.hub-bg *, ${skip}), .modal__box *:not(${skip})`)) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') continue;
+      if (el.closest('.rp-list') && !el.closest('.rp-row.is-on')) continue; // the list scrolls: only its chosen row must be in view
+      if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(`${el.className?.baseVal ?? el.className ?? el.tagName}`);
+    }
+    const bodies = [...document.querySelectorAll('.modal__body')];
+    return { out: out.slice(0, 6), scrolls: bodies.some((b) => b.scrollHeight > b.clientHeight + 1) };
+  }); };
+  /** The chosen row of 请选择模拟难度: its mode, whether it has the focus and sits in the middle of the list. */
+  const regPick = (page) => page.evaluate(() => {
+    const on = document.querySelector('.rp-row.is-on');
+    const list = document.querySelector('.rp-list')?.getBoundingClientRect(), r = on?.getBoundingClientRect();
+    return { on: on?.dataset.mode ?? null, focus: !!on && document.activeElement === on,
+      centred: !!r && Math.abs((r.top + r.bottom) / 2 - (list.top + list.bottom) / 2) < 6 };
+  });
+
+  test('desktop 规程: the 个人模拟 | 联合模拟 switch (remembered) → 请选择模拟难度 (规程等级 20 → 1, ↑ / Home, Esc), 极速模拟\'s one row, 同盟模拟 alone → 创建同盟 → the room\'s 物资调配处 and its pill → 确认; 物资调配处; the 规程 成就统计', async () => {
+    const { ctx, page, problems } = await open({ version: REG });
+    try {
+      await regReady(page);
+      await page.waitForSelector('.hub-entries--reg .reg-switch', { visible: true });
+      let st = await page.evaluate(() => ({
+        sim: document.querySelector('.reg-switch')?.dataset.value,
+        slabs: [...document.querySelectorAll('.reg-slab')].map((b) => b.dataset.slab),
+        classic: document.querySelectorAll('.hub-entry').length,
+        plate: document.querySelector('.lobby-loadout .btn__label')?.textContent.trim(),
+      }));
+      assert.deepEqual(st, { sim: 'coop', slabs: ['ally'], classic: 0, plate: '物资调配处' }, '联合模拟 at first, as the recording opens; 同盟模拟 alone (§37.402)');
+      assert.ok(await page.$('.reg-slab[data-slab="ally"].is-primary.mode-card[data-mode="coop"]'), '同盟模拟 is the bright slab and keeps the coop hook');
+      assert.deepEqual((await regFit(page)).out, [], 'the hub fits 1920×1080');
+      await page.screenshot({ path: path.join(OUT, 'lobby-hub-reg.png') });
+
+      // the 规程 成就统计: the official banner
+      await press(page, '.hub-ach');
+      await page.waitForSelector('.modal__box.achv.achv--reg [data-testid="achievement-banner"][data-season="act3autochess"]', { visible: true });
+      assert.equal(await page.$('.modal__box.achv .achv__en'), null, 'no ALLIANCE in 规程');
+      await escape(page);
+      await page.waitForSelector('.modal', { hidden: true });
+
+      // 个人模拟: 极速模拟 + 独立模拟, remembered across a reload
+      await press(page, '.reg-switch__opt[data-sim="solo"]');
+      await page.waitForFunction(() => document.querySelector('.reg-switch')?.dataset.value === 'solo');
+      assert.equal(await page.evaluate(() => localStorage.getItem('sp.pref.lobby.simKind')), '"solo"');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await regReady(page);
+      await page.waitForSelector('.hub-entries--reg .reg-slab[data-slab="solo"]', { visible: true, timeout: 30000 });
+      assert.deepEqual(await page.$$eval('.reg-slab', (bs) => bs.map((b) => b.dataset.slab)), ['fast', 'solo']);
+
+      // 独立模拟 → 请选择模拟难度: 规程等级 20 → 1, the remembered one (标准's first at first) chosen, focused, in the middle
+      await press(page, '.reg-slab[data-slab="solo"]');
+      await page.waitForSelector('.modal__box.proto [data-testid="reg-picker"]', { visible: true });
+      await settleReg(page);
+      st = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.rp-row')];
+        return {
+          title: document.querySelector('.rp-title .modal__title')?.textContent,
+          ends: [rows[0]?.dataset.mode, rows.at(-1)?.dataset.mode], n: rows.length,
+          above: rows.filter((x) => x.classList.contains('is-above')).length,
+          tag: document.querySelector('.rp-row.is-on .rp-row__tag')?.textContent,
+          start: document.querySelector('.rp-start__label')?.textContent.trim(),
+          bar: document.querySelector('.rp-bar__name')?.textContent,
+        };
+      });
+      assert.deepEqual(st, { title: '请选择模拟难度', ends: ['mode_single_20', 'mode_single_1'], n: 20, above: 19, tag: '当前选择', start: '开始模拟', bar: '规程等级1' });
+      assert.deepEqual(await regPick(page), { on: 'mode_single_1', focus: true, centred: true });
+      // ↑ chooses the next harder one and remembers it; Home the hardest, centred after the scroll
+      await page.keyboard.press('ArrowUp');
+      await page.waitForFunction(() => document.querySelector('.rp-row.is-on')?.dataset.mode === 'mode_single_2');
+      assert.equal(await page.evaluate(() => localStorage.getItem('sp.pref.lobby.ladderMode')), '"mode_single_2"');
+      await page.keyboard.press('Home');
+      await page.waitForFunction(() => document.querySelector('.rp-row.is-on')?.dataset.mode === 'mode_single_20');
+      await sleep(900); // the smooth scroll
+      assert.deepEqual(await regPick(page), { on: 'mode_single_20', focus: true, centred: true });
+      assert.equal(await page.$eval('[data-testid="reg-picker"]', (b) => b.dataset.difficulty), 'ABYSS', 'the hologram and the colours follow');
+      assert.deepEqual(await regFit(page), { out: [], scrolls: false }, '请选择模拟难度 fits');
+      await page.screenshot({ path: path.join(OUT, 'lobby-hub-reg-picker.png') });
+      await escape(page);
+      await page.waitForSelector('.modal', { hidden: true });
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset?.slab), 'solo', 'the focus is back on the slab');
+
+      // 极速模拟: its one row; the remembered 规程等级 stays
+      await press(page, '.reg-slab[data-slab="fast"]');
+      await page.waitForSelector('.modal__box.proto [data-testid="reg-picker"]', { visible: true });
+      st = await page.evaluate(() => ({ rows: [...document.querySelectorAll('.rp-row')].map((r) => r.dataset.mode), look: document.querySelector('[data-testid="reg-picker"]').dataset.difficulty }));
+      assert.deepEqual(st, { rows: ['mode_single_funny'], look: 'FAST' });
+      await escape(page);
+      await page.waitForSelector('.modal', { hidden: true });
+      assert.equal(await page.evaluate(() => localStorage.getItem('sp.pref.lobby.ladderMode')), '"mode_single_20"');
+
+      // 联合模拟 → 同盟模拟 (alone) → 选择同盟方式 → 创建同盟: a co-op room of 规程, no AI teammates added by itself
+      await press(page, '.reg-switch__opt[data-sim="coop"]');
+      await press(page, '.reg-slab[data-slab="ally"]');
+      await page.waitForSelector('.modal__box.ally [data-testid="alliance-create"]', { visible: true });
+      await page.waitForFunction(() => !document.querySelector('[data-testid="alliance-create"]')?.disabled, { timeout: 15000 });
+      await press(page, '[data-testid="alliance-create"]');
+      await page.waitForSelector('.room-screen', { timeout: 15000 });
+      const room = await page.evaluate(() => {
+        const r = globalThis.__SP__.store.get().room;
+        return { mode: r.mode, version: r.version, bots: r.seats.filter((x) => x?.isBot).length, humans: r.seats.filter((x) => x && !x.isBot).length };
+      });
+      assert.deepEqual(room, { mode: 'coop', version: REG, bots: 0, humans: 1 });
+      assert.equal(await page.$eval('.room-loadout .btn__label', (el) => el.textContent.trim()), '物资调配处', 'the room\'s top-bar button (§37.402)');
+      // the room's pill opens the same 请选择模拟难度: 终极 → 标准 (no 入门协议), the room's difficulty chosen, 确认
+      await press(page, '.rs-pill__diff');
+      await page.waitForSelector('.modal__box.proto [data-testid="reg-picker"]', { visible: true });
+      st = await page.evaluate(() => ({
+        rows: [...document.querySelectorAll('.rp-row')].map((r) => r.dataset.mode),
+        on: document.querySelector('.rp-row.is-on')?.dataset.mode === globalThis.__SP__.store.get().room.difficulty,
+        start: document.querySelector('.rp-start__label')?.textContent.trim(),
+      }));
+      assert.deepEqual(st, { rows: ['ABYSS', 'HARD', 'NORMAL', 'FUNNY'], on: true, start: '确认' });
+      await page.click('.rp-row[data-mode="HARD"]');
+      await press(page, '.modal__box.proto .rp-start');
+      await page.waitForFunction(() => globalThis.__SP__.store.get().room?.difficulty === 'HARD', { timeout: 10000 });
+      await page.waitForSelector('.modal__box.proto', { hidden: true });
+      await press(page, '.rs-pill__diff');
+      await page.waitForSelector('.modal__box.proto [data-testid="reg-picker"]', { visible: true });
+      assert.equal(await page.$eval('.rp-row.is-on', (r) => r.dataset.mode), 'HARD');
+      await escape(page);
+      await page.waitForSelector('.modal__box.proto', { hidden: true });
+      assert.deepEqual(problems, []);
+    } finally { await ctx.close(); }
+  });
+
+  for (const [w, h] of [[844, 390], [667, 375]]) {
+    test(`phone ${w}×${h} 规程 (touch): the switch and the slabs, 请选择模拟难度 in view with its start plate whole, 同盟模拟 → 选择同盟方式 in view`, async () => {
+      const { ctx, page, problems } = await open({ w, h, touch: true, version: REG });
+      try {
+        await regReady(page);
+        await page.waitForSelector('.hub-entries--reg .reg-switch', { visible: true });
+        assert.deepEqual((await regFit(page)).out, [], 'the hub fits');
+        await press(page, '.reg-switch__opt[data-sim="solo"]', true);
+        await press(page, '.reg-slab[data-slab="solo"]', true);
+        await page.waitForSelector('.modal__box.proto [data-testid="reg-picker"]', { visible: true });
+        assert.deepEqual(await regFit(page), { out: [], scrolls: false }, '请选择模拟难度 fits');
+        const plate = await page.$eval('.rp-start', (b) => {
+          const r = b.getBoundingClientRect(), l = b.querySelector('.rp-start__label');
+          return { inside: r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, whole: l.scrollWidth <= l.clientWidth + 1 && l.scrollHeight <= l.clientHeight + 1 };
+        });
+        assert.deepEqual(plate, { inside: true, whole: true });
+        assert.equal((await regPick(page)).centred, true, 'the chosen row in the middle');
+        await page.screenshot({ path: path.join(OUT, `lobby-hub-reg-phone-${w}-solo.png`) });
+        // 联合模拟: 同盟模拟 alone → 选择同盟方式
+        await escape(page);
+        await page.waitForSelector('.modal', { hidden: true });
+        await press(page, '.reg-switch__opt[data-sim="coop"]', true);
+        assert.deepEqual((await regFit(page)).out, [], 'the hub with 同盟模拟 alone fits');
+        await press(page, '.reg-slab[data-slab="ally"]', true);
+        await page.waitForSelector('.modal__box.ally [data-testid="alliance-create"]', { visible: true });
+        assert.deepEqual(await fit(page), { out: [], scrolls: false }, '选择同盟方式 fits');
+        await page.screenshot({ path: path.join(OUT, `lobby-hub-reg-phone-${w}-ally.png`) });
+        assert.deepEqual(problems, []);
+      } finally { await ctx.close(); }
+    });
+  }
+
+  test('设置「经典界面」 on 规程: the classic 独立模拟 / 同盟模拟 cards, 选择模拟协议 with its numbered cells, 干员调配; switching it off in 设置 → 外观 brings the official look back', async () => {
+    const { ctx, page, problems } = await open({ version: REG, settings: { classicUi: true } });
+    try {
+      await regReady(page);
+      await page.waitForSelector('.hub-entries .hub-entry', { visible: true });
+      let st = await page.evaluate(() => ({
+        entries: [...document.querySelectorAll('.hub-entries .mode-card')].map((el) => el.dataset.mode),
+        reg: !!document.querySelector('.reg-switch'),
+        plate: document.querySelector('.lobby-loadout .btn__label')?.textContent.trim(),
+        db: !!document.querySelector('[data-testid="db-plate"], [data-testid="db-plate-short"]'),
+      }));
+      assert.deepEqual(st, { entries: ['solo', 'coop'], reg: false, plate: '干员调配', db: false }, 'no 协议数据库 with 经典界面');
+      await press(page, '.mode-card[data-mode="solo"]');
+      await page.waitForSelector('.modal__box.proto [data-testid="proto-ladder"]', { visible: true });
+      assert.equal(await page.$('[data-testid="reg-picker"]'), null, 'the classic 选择模拟协议');
+      await escape(page);
+      await page.waitForSelector('.modal', { hidden: true });
+      // 设置 → 外观 → 经典界面 off: the official look at once, and 干员调配's remembered view forgotten
+      await page.evaluate(() => localStorage.setItem('sp.pref.loadout.view', '"cards"'));
+      await press(page, '.lobby-settings');
+      await page.waitForSelector('[data-settings-tab="appearance"]', { visible: true });
+      await page.click('[data-settings-tab="appearance"]');
+      await press(page, '[data-testid="classic-ui"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="classic-ui"]')?.getAttribute('aria-checked') === 'false');
+      assert.equal(await page.evaluate(() => localStorage.getItem('sp.pref.loadout.view')), 'null');
+      await escape(page);
+      await page.waitForSelector('.hub-entries--reg .reg-switch', { visible: true });
+      assert.equal(await page.$eval('.lobby-loadout .btn__label', (el) => el.textContent.trim()), '物资调配处');
+      await page.waitForSelector('[data-testid="db-plate"]', { visible: true });
+      assert.deepEqual(problems, []);
+    } finally { await ctx.close(); }
+  });
+
+  /** The 协议数据库 window: its page, the selected tab (and whether it has the focus), the article's headings. */
+  const pdb = (page) => page.evaluate(() => {
+    const on = document.querySelector('.pdb-tab.is-on');
+    return {
+      view: document.querySelector('.pdb-switch__btn.is-on')?.dataset.id ?? null,
+      tab: on?.dataset.id ?? null,
+      focus: !!on && document.activeElement === on,
+      heads: [...document.querySelectorAll('.pdb-article .pdb-h, .pdb-article .pdb-sec__name')].map((h) => h.textContent.replace('•', '').trim()),
+    };
+  });
+  /** The window's frame (panel, ×, the switch) inside the viewport. */
+  const pdbFits = (page) => page.evaluate(() => ['.pdb__panel', '.pdb-close', '.pdb-switch'].map((q) => {
+    const r = document.querySelector(q).getBoundingClientRect();
+    return r.width > 0 && r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
+  }));
+
+  test('desktop 规程: the yellow 协议数据库 plate under 成就统计 → 卫戍百科 (↑ / ↓ / Home / End, the official text) → 更新日志 (首页, 协议开放: the tables and cards, 快速前往, ↑) → Esc; the page is remembered', async () => {
+    const { ctx, page, problems } = await open({ version: REG });
+    try {
+      await regReady(page);
+      await page.waitForSelector('[data-testid="db-plate"]', { visible: true });
+      assert.deepEqual(await page.evaluate(() => {
+        const ach = document.querySelector('.hub-side .hub-ach'), db = document.querySelector('.hub-side [data-testid="db-plate"]');
+        return { next: ach?.nextElementSibling === db, below: db.getBoundingClientRect().top >= ach.getBoundingClientRect().bottom - 1,
+          short: getComputedStyle(document.querySelector('[data-testid="db-plate-short"]')).display, name: db.querySelector('.hub-db__name').textContent };
+      }), { next: true, below: true, short: 'none', name: '协议数据库' }, 'under the 成就统计 card; the right column\'s plate is for short screens');
+      await press(page, '[data-testid="db-plate"]');
+      await page.waitForSelector('.modal__box.pdb .pdb-wiki', { visible: true });
+      assert.deepEqual(await pdb(page), { view: 'wiki', tab: 'basics', focus: true, heads: ['玩法介绍', '最终目标', '休整期', '作战期', '作战期结束', '联防阶段', '领袖回合'] });
+      assert.deepEqual(await pdbFits(page), [true, true, true]);
+      assert.match(await page.$eval('.pdb-article', (a) => a.textContent), /卫戍协议已运行 该协议旨在模拟团队作战/);
+      await page.screenshot({ path: path.join(OUT, 'lobby-hub-reg-db-wiki.png') });
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(() => document.querySelector('.pdb-tab.is-on')?.dataset.id === 'simulation');
+      await sleep(100);
+      assert.deepEqual(await pdb(page), { view: 'wiki', tab: 'simulation', focus: true, heads: ['作战环境', '盟约', '策略', '模拟奖励'] });
+      assert.deepEqual(await page.$eval('.pdb-article .rt-mint', (el) => [el.textContent, getComputedStyle(el).color]),
+        ['联合模拟的特定模拟难度可解锁对应的独立模拟规程等级', 'rgb(34, 211, 166)'], 'the official highlight in the window\'s teal (not the 规程 lobby\'s red mint)');
+      await page.keyboard.press('End');
+      await page.waitForFunction(() => document.querySelector('.pdb-tab.is-on')?.dataset.id === 'protocol');
+      await page.keyboard.press('Home');
+      await page.waitForFunction(() => document.querySelector('.pdb-tab.is-on')?.dataset.id === 'basics');
+      // 更新日志: 首页, then 协议开放
+      await press(page, '[data-testid="pdb-log"]');
+      await page.waitForSelector('[data-testid="pdb-home"]', { visible: true });
+      assert.deepEqual(await page.$$eval('.pdb-tab--log', (els) => els.map((b) => b.innerText.replace(/\s+/g, ' ').trim())), ['首页', '协议开放 2026.11.8']);
+      await page.screenshot({ path: path.join(OUT, 'lobby-hub-reg-db-log-home.png') });
+      await press(page, '.pdb-tab--log[data-id="open"]');
+      await page.waitForSelector('.pdb-log', { visible: true, timeout: 15000 });
+      const log = await page.evaluate(() => {
+        const sec = [...document.querySelectorAll('.pdb-sec')];
+        const count = (el, q) => el.querySelectorAll(q).length;
+        return {
+          heads: sec.map((x) => x.querySelector('.pdb-sec__name').textContent),
+          chips: sec.map((x) => [count(x, '.pdb-chip:not(.is-out)'), count(x, '.pdb-chip.is-out')]),
+          cards: ['bond', 'band', 'boss', 'type'].map((k) => count(document, `.pdb-card--${k}`)),
+          hp: [...document.querySelectorAll('.pdb-card--band .pdb-lines li:first-child')].filter((li) => /^初始生命值 \d+$/.test(li.textContent)).length,
+        };
+      });
+      assert.deepEqual(log, { heads: ['盟约调整', '策略调整', '敌人调整'], chips: [[4, 1], [31, 10], [6, 0]], cards: [12, 47, 4, 2], hp: 12 });
+      assert.deepEqual(await pdbFits(page), [true, true, true]);
+      await page.screenshot({ path: path.join(OUT, 'lobby-hub-reg-db-log.png') });
+      // 快速前往 → 敌人调整; ↑ back to the top
+      await press(page, '[data-testid="pdb-jump"]');
+      await page.waitForSelector('.pdb-jump__list', { visible: true });
+      assert.equal(await page.$$eval('.pdb-jump__item', (els) => els.length), 9);
+      await page.evaluate(() => [...document.querySelectorAll('.pdb-jump__item')].find((b) => b.textContent === '敌人调整').click());
+      await page.waitForFunction(() => {
+        const a = document.querySelector('.pdb-article'), sec = document.getElementById('pdb-open-enemies');
+        return a.scrollTop > 0 && Math.abs(sec.getBoundingClientRect().top - a.getBoundingClientRect().top) < 40;
+      }, { timeout: 10000 }); // (a smooth scroll: slower on a loaded machine)
+      assert.equal(await page.$('.pdb-jump__list'), null, 'the list closes');
+      // the smooth scroll at rest (the same scrollTop over a few frames) before ↑
+      await page.waitForFunction(() => new Promise((done) => {
+        const a = document.querySelector('.pdb-article'), y = a.scrollTop;
+        let n = 0;
+        const tick = () => (a.scrollTop !== y ? done(false) : ++n >= 6 ? done(true) : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }), { timeout: 10000 });
+      await press(page, '.pdb-up');
+      await page.waitForFunction(() => document.querySelector('.pdb-article').scrollTop < 2, { timeout: 10000 }); // (smooth: may land a fraction off 0)
+      // Esc closes, the focus back on the plate; reopened on the remembered page
+      await escape(page);
+      await page.waitForSelector('.modal__box.pdb', { hidden: true });
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), 'db-plate');
+      await press(page, '[data-testid="db-plate"]');
+      await page.waitForSelector('[data-testid="pdb-home"]', { visible: true });
+      assert.equal((await pdb(page)).view, 'log', '更新日志 again');
+      await escape(page);
+      assert.deepEqual(problems, []);
+    } finally { await ctx.close(); }
+  });
+
+  test('phone 844×390 规程 (touch): the 协议数据库 plate in the right column → the window fits, × and the switch in view; 快速前往 clear of ×', async () => {
+    const { ctx, page, problems } = await open({ w: 844, h: 390, touch: true, version: REG });
+    try {
+      await regReady(page);
+      await page.waitForSelector('[data-testid="db-plate-short"]', { visible: true });
+      assert.deepEqual((await regFit(page)).out, [], 'the hub with the plate fits');
+      await press(page, '[data-testid="db-plate-short"]', true);
+      await page.waitForSelector('.modal__box.pdb .pdb-wiki', { visible: true });
+      assert.deepEqual(await pdbFits(page), [true, true, true]);
+      await page.screenshot({ path: path.join(OUT, 'lobby-hub-reg-db-phone-wiki.png') });
+      await press(page, '[data-testid="pdb-log"]', true);
+      await press(page, '.pdb-tab--log[data-id="open"]', true);
+      await page.waitForSelector('.pdb-log', { visible: true, timeout: 15000 });
+      const clear = await page.evaluate(() => {
+        const a = document.querySelector('.pdb-close').getBoundingClientRect(), b = document.querySelector('.pdb-jump__btn').getBoundingClientRect();
+        return a.bottom <= b.top + 1 || b.right <= a.left + 1;
+      });
+      assert.equal(clear, true, '快速前往 below ×');
+      assert.deepEqual(await pdbFits(page), [true, true, true]);
+      await page.screenshot({ path: path.join(OUT, 'lobby-hub-reg-db-phone-log.png') });
+      await press(page, '.pdb-close', true);
+      await page.waitForSelector('.modal__box.pdb', { hidden: true });
       assert.deepEqual(problems, []);
     } finally { await ctx.close(); }
   });
@@ -414,6 +751,41 @@ describe('hub lobby (real server, headless Chrome)', { skip: !ENABLED && 'set SP
   // 选择同盟方式's key field on a short screen (§35.18's leftover: at 特大 the placeholder ran under 观战 in English and
   // Japanese): the short placeholder (the field's name), whole, ≥ 11 px, in every language and 文字大小; the long one back
   // where the screen is taller than 520 px
+  test('盟约 (§37.406): the 协议数据库 tile under 成就统计 and the bottom-left 更换主题 in every 盟约 version; the window says 盟约 and shows 卫戍百科 alone, without 规程\'s rules; 经典界面 hides both', async () => {
+    for (const version of ['act2autochess', 'act1autochess@V1_1']) {
+      const { ctx, page, problems } = await open({ version, w: 1600, h: 1000 });
+      try {
+        await page.waitForSelector('[data-testid="db-tile"]', { visible: true, timeout: 30000 });
+        assert.deepEqual(await page.evaluate(() => {
+          const ach = document.querySelector('.hub-side .hub-ach'), tile = document.querySelector('.hub-side [data-testid="db-tile"]');
+          return { next: ach?.nextElementSibling === tile, yellow: !!document.querySelector('[data-testid="db-plate"]'),
+            theme: !!document.querySelector('[data-testid="theme-screen-open"]'),
+            short: getComputedStyle(document.querySelector('[data-testid="db-plate-short"]')).display,
+            shortLook: document.querySelector('[data-testid="db-plate-short"]')?.dataset.look };
+        }), { next: true, yellow: false, theme: true, short: 'none', shortLook: 'covenant' }, `${version}: the hub's own tile, not 规程's plate`);
+        await press(page, '[data-testid="db-tile"]');
+        await page.waitForSelector('.modal__box.pdb .pdb-wiki', { visible: true });
+        assert.deepEqual(await page.evaluate(() => ({ family: document.querySelector('.pdb__panel')?.dataset.family, switch: !!document.querySelector('.pdb-switch'),
+          title: document.querySelector('.pdb-side__title')?.textContent.trim() })), { family: 'covenant', switch: false, title: '卫戍协议：盟约' });
+        await page.keyboard.press('ArrowDown');
+        await page.waitForFunction(() => document.querySelector('.pdb-tab.is-on')?.dataset.id === 'simulation');
+        const sim = await page.$eval('.pdb-article', (a) => a.textContent);
+        assert.doesNotMatch(sim, /规程等级|两组随机核心盟约/, '规程-only rules left out');
+        assert.match(sim, /每局模拟开始时会随机抽取部分盟约/, '盟约\'s own draw');
+        await page.screenshot({ path: path.join(OUT, `lobby-hub-cov-db-${version.replace(/[^a-z0-9]+/gi, '_')}.png`) });
+        await escape(page);
+        await page.waitForSelector('.modal__box.pdb', { hidden: true });
+        assert.deepEqual(problems, []);
+      } finally { await ctx.close(); }
+    }
+    const { ctx, page } = await open({ version: 'act2autochess', settings: { classicUi: true } });
+    try {
+      await page.waitForSelector('.hub-side .hub-ach', { visible: true, timeout: 30000 });
+      assert.deepEqual(await page.evaluate(() => ({ tile: !!document.querySelector('[data-testid="db-tile"], [data-testid="db-plate-short"]'),
+        theme: !!document.querySelector('[data-testid="theme-screen-open"]') })), { tile: false, theme: false }, '经典界面: the earlier lobby');
+    } finally { await ctx.close(); }
+  });
+
   test('phones: 选择同盟方式\'s key field placeholder fits beside 观战 in every language at every 文字大小', { timeout: 300000 }, async () => {
     const names = { zh: '同盟密钥', 'zh-TW': '同盟金鑰', en: 'Alliance Key', ja: '同盟コード', ko: '동맹 코드' };
     for (const lang of ['zh', 'zh-TW', 'en', 'ja', 'ko']) {

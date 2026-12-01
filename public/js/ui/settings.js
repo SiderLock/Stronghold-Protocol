@@ -56,6 +56,7 @@ import { fxAvailable } from '../render/vfx/available.js';
 import { resolveOfficialFx } from '../render/vfx/tier.js';
 import { ScreenFitSection } from './screenFit.js';
 import { ThemeSection } from './themeSettings.js';
+import { openThemeScreen } from '../screens/themeScreen.js';
 import {
   applyUiTheme, bindThemeSettings, bootUiThemes, composeLocalManifest, importedThemeGroups, onImportedThemeGroups, syncThemeVoiceVolume,
 } from '../uiTheme.js';
@@ -671,19 +672,31 @@ export function SettingsModal({ open, onClose }) {
       <${Toggle} label=${t('骷髅手指光标')} micro="PRTS CURSOR" value=${s.arknightsCursor} testId="arknights-cursor" onChange=${v => updateSettings({ arknightsCursor: v })} />
       <p class="set-hint">${t('使用明日方舟的骷髅手指光标；文字输入、拖动和缩放仍保留系统光标。')}</p>
     ` },
+    // 更换主题 (§37.404): the dialog closes, the official theme screen opens over the screen behind it
     { id: 'theme', category: 'appearance', render: () => html`
-      <${ThemeSection} activeId=${s.uiTheme || ''} />
+      <${ThemeSection} activeId=${s.uiTheme || ''} onOpenScreen=${() => { onClose?.(); openThemeScreen(); }} />
     ` },
     { id: 'themeMotion', category: 'appearance', render: () => html`
       <${Toggle} label=${t('主题动画')} micro="THEME MOTION" value=${s.themeMotion} onChange=${(v) => updateSettings({ themeMotion: v })} />
       <p class="set-hint" data-testid="theme-motion-hint">${t('规程里乌萨斯齐心团、可露希尔主题界面的循环动画（倒计时与按钮的闪光等）。关闭后只显示静态画面，适合配置较低的设备；系统开启“减少动态效果”时也不播放。')}</p>
+    ` },
+    // 经典界面 (§37.398, the owner 2026-11-30): the earlier remake screens the official-look restorations replaced. The
+    // 干员调配 overlay's remembered view is dropped on a switch, so it opens on the setting's default view again
+    { id: 'classicUi', category: 'appearance', render: () => html`
+      <${Toggle} label=${t('经典界面')} micro="CLASSIC UI" value=${s.classicUi} testId="classic-ui"
+        onChange=${(v) => { updateSettings({ classicUi: v }); savePref('loadout.view', null); }} />
+      <p class="set-hint" data-testid="classic-ui-hint">${t('改回重制版早期的界面：规程大厅右下角的独立模拟 / 同盟模拟入口、编号格的选择模拟协议，干员调配默认显示列表。关闭时按官方界面还原。')}</p>
+    ` },
+    // 卡面技能图标展示: the 干员调配 skill badge on the shop's operator cards, in the DOM bar and the canvas shop alike —
+    // off by default (the official cards have none; the owner, 2026-11-29), so offered with every theme
+    { id: 'shopSkillIcon', category: 'appearance', render: () => html`
+      <${Toggle} label=${t('卡面技能图标展示')} micro="SKILL ICON" value=${s.shopSkillIcon} onChange=${(v) => updateSettings({ shopSkillIcon: v })} />
     ` },
     { id: 'shopMarks', category: 'appearance', render: () => {
       // Only while the selected theme can mount the canvas shop (the gate's own capability test): every other
       // theme keeps the DOM bar, where these switches would do nothing — so they are not offered there.
       if (!shopCapability(localGroups, s.uiTheme).ok) return null;
       return html`
-        <${Toggle} label=${t('卡面技能图标展示')} micro="SKILL ICON" value=${s.shopMarkSkill} onChange=${(v) => updateSettings({ shopMarkSkill: v })} />
         <${Toggle} label=${t('替补自选标记展示')} micro="STAND-IN / DIY" value=${s.shopMarkStandIn} onChange=${(v) => updateSettings({ shopMarkStandIn: v })} />
         <${Toggle} label=${t('晋升和持有进度展示')} micro="PROMOTION & OWNED" value=${s.shopMarkProgress} onChange=${(v) => updateSettings({ shopMarkProgress: v })} />
       `;

@@ -66,6 +66,7 @@ import { installDeviceSupport, useFullscreen, useScreenWakeLock } from './ui/dev
 import { gpu } from './ui/glInfo.js';
 import { isCombatPhase } from './ui/gameLogic/phases.js';
 import { LoadoutHost } from './screens/loadout.js';
+import { ThemeScreenHost } from './screens/themeScreen.js';
 import { StatsHost, useStatsOpen } from './screens/stats.js';
 import { LobbyPluginHost } from './ui/pluginTag.js';
 import { CoveredVersionVote } from './ui/versionVote.js';
@@ -431,6 +432,7 @@ function App() {
     <${LoadoutHost} />
     <${LobbyPluginHost} />
     <${StatsHost} />
+    <${ThemeScreenHost} />
     <${VoteOverOverlays} />
   </div>`;
 }
