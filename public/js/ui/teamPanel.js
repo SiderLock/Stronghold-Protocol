@@ -3,6 +3,8 @@
 // field being watched (eye badge), and emote bubbles. In a boss round the viewer's pair is framed in green from the
 // round's start (gameLogic teamFrameIds; community report of 2026-10-06, item 51).
 // Fixed shared-pool groups use A–E corner badges and a light section frame, independently of that boss pairing.
+// A tap on a teammate's avatar also opens 「同盟盟约速查」 beside the roster (a second tap on the same avatar closes it;
+// there is no toggle of its own — the owner, 2026-11-29, as in the official client).
 // Observing (client-side combat, `observe` prop — the official flow): tapping a teammate's avatar expands a mint
 // "前往查看" button under the row (when that teammate can be observed now; otherwise the reason is toasted through
 // onWatch); while observing, the own row shows a "返回战场" button. Without `observe` (server-run combat) a click
@@ -143,12 +145,33 @@ function charName(id) {
 }
 
 /**
+ * The fused (二合一) item ids of the loaded content: every `canFuse` record's `fuseResult` (server GameData.fusedItemIds).
+ * An on-screen field's units carry their item ids, so the flyout derives the same `eq` flags the server sends in
+ * boardOps / m.peek (0 normal, 1 fused). Cached per item table. Exported for the UI tests.
+ * @param {any} [items] the items table (data.get('items'))
+ * @returns {Set<string>}
+ */
+let fusedCache = { table: undefined, set: new Set() };
+export function fusedItemIds(items = data.get('items')) {
+  if (fusedCache.table !== items) {
+    const set = new Set();
+    for (const it of Object.values(items || {})) if (it && it.canFuse === true && typeof it.fuseResult === 'string') set.add(it.fuseResult);
+    fusedCache = { table: items, set };
+  }
+  return fusedCache.set;
+}
+
+/**
  * Build a chess-shaped record for the thumbnail when `boardOps` sends a char id (not a chess id, which UnitThumb
  * already knows how to look up). Exported for the UI tests.
  */
-export function flyOpRec(u, lookup = (id) => data.lookup('chess', id), nameOf = charName) {
+export function flyOpRec(u, lookup = (id) => data.lookup('chess', id), nameOf = charName, chess = () => data.get('chess')) {
   if (!u?.id || lookup(u.id)) return null;
-  return { charId: u.id, name: nameOf(u.id) || u.id, assets: { avatar: u.id }, isGolden: !!u.golden };
+  // the tier badge every portrait of the official rows carries: the tier of that char's chess record (golden first for a
+  // golden operator, flyOpChessId's rule); none when the table does not know the char
+  const cid = flyOpChessId(u, lookup, chess);
+  const tier = cid ? Number((chess() || {})[cid]?.tier ?? lookup(cid)?.tier) || 0 : 0;
+  return { charId: u.id, name: nameOf(u.id) || u.id, assets: { avatar: u.id }, isGolden: !!u.golden, ...(tier > 0 ? { tier } : {}) };
 }
 
 /**
@@ -182,7 +205,7 @@ export function flyOpChessId(u, lookup = (id) => data.lookup('chess', id), chess
  * the row while that board is plainly on screen). A battle reads the runner's board in client combat, else the meta's.
  * Exported for the tests.
  */
-export function flyOpsFor({ myId, priv = null, field = null, players = null, cc = false, runner = null, lookup = (id) => data.lookup('chess', id) }) {
+export function flyOpsFor({ myId, priv = null, field = null, players = null, cc = false, runner = null, lookup = (id) => data.lookup('chess', id), fused = fusedItemIds() }) {
   const out = {};
   const own = priv?.boardOps;
   if (Array.isArray(own) && own.length) out[myId] = own;
@@ -206,7 +229,9 @@ export function flyOpsFor({ myId, priv = null, field = null, players = null, cc 
       // `golden`: the elite bit is the chess record's, as UnitThumb reads it — without it this on-screen row would win
       // over m.peek's `golden: 1` (mergeFlyOps) and drop the elite frame (PR #922 review)
       const golden = !!u.golden || (typeof u.defId === 'string' && !!lookup(u.defId)?.isGolden);
-      if (id) ops.push({ id, ...(golden ? { golden: 1 } : {}) });
+      // the kinds of its items, as boardOps / m.peek send them (0 normal, 1 fused): the field units carry item ids
+      const eq = Array.isArray(u.items) ? u.items.map((it) => (fused.has(typeof it === 'string' ? it : it?.id) ? 1 : 0)) : [];
+      if (id) ops.push({ id, ...(golden ? { golden: 1 } : {}), ...(eq.length ? { eq } : {}) });
     }
     if (ops.length) out[pid] = ops;
   }
@@ -258,11 +283,12 @@ export function bondPopupNav(open, { stripBonds = null, stripOwnerId = null, pla
   return { ids: [], ownerId: null };
 }
 
-/** The seat's bonds, icon only — no names, no empty-state copy (the reviewer's point against reusing BondStrip).
+/** The seat's bonds with their names under the discs, as the official rows show them (the owner's screenshot of the official
+ * panel, 2026-11-30); no empty-state copy (the reviewer's point against reusing BondStrip).
  * Each disc is the strip's disc for the same entry (bondStrip.js bondDisplay, §37.342): the ring by the version's rule
  * (盟约: N_N of the first threshold once active; 规程: the unbroken 1_1), the k-of-N member ring while inactive, the
  * stack count with the temporary layers (`total`, gold like the strip's: `has-temp-layers`), the tooltip's count over the first threshold (bondCountCap, the
- * popup's denominator). No stage numeral: the row is icon only. `bonds` are the entries the popup a disc opens reads
+ * popup's denominator). No stage numeral (the official rows have none). `bonds` are the entries the popup a disc opens reads
  * (game.js `flyBonds`: watchBonds.js playerBonds with the live / temporary layers), so the disc and the card agree.
  * `layersDisabled` (联防 / boss: layers no longer stack) freezes the pips as the top strip does.
  * Exported for the UI tests. */
@@ -276,24 +302,30 @@ export function FlyBonds({ bonds, ownerId, onBond = null, layersDisabled = false
     const title = `${name} ${count}/${cap ?? '-'}${b.harmony > 0 ? t('（含调和 +{harmony}）', { harmony: b.harmony }) : ''}`;
     return html`<${BondDisc} key=${b.bondId} name=${name} icon=${bondIconUrl(m, b.bondId)}
       layers=${rec?.noStack ? undefined : total} tier=${tier} members=${count} minCount=${th[0] ?? 0}
-      active=${!!b.active} phased=${phased} size="sm" showName=${false} layersDisabled=${layersDisabled} title=${title}
+      active=${!!b.active} phased=${phased} size="sm" layersDisabled=${layersDisabled} title=${title}
       class=${tempLayers > 0 ? 'has-temp-layers' : null} onClick=${onBond ? () => onBond(b.bondId, ownerId) : undefined} />`;
   });
 }
 
 /**
  * The operators a seat has on its field; the cell around this list is the sideways scroller. A click opens that
- * operator's card (`onOp`), the same TeamDetailPanel a bench / hand operator opens.
+ * operator's card (`onOp`), the same TeamDetailPanel a bench / hand operator opens. As in the official row (the owner,
+ * 2026-11-30): an elite operator's portrait glows orange from the bottom (game.css), and one bar per carried item sits
+ * over the portrait — white for a normal item, yellow for a fused (二合一) one (`eq`, boardOps / m.peek / flyOpsFor).
+ * Exported for the UI tests.
  */
-function FlyOps({ ops, onOp = null }) {
+export function FlyOps({ ops, onOp = null }) {
   const list = Array.isArray(ops) ? ops : [];
-  const thumb = (u) => html`<${UnitThumb} kind="chess" id=${u.id} rec=${flyOpRec(u)} size="xs" golden=${!!u.golden} class="team__fly-op" />`;
   return list.map((u, i) => {
-    if (!onOp) return html`<${UnitThumb} key=${`${u.id}:${i}`} kind="chess" id=${u.id} rec=${flyOpRec(u)} size="xs"
-      golden=${!!u.golden} class="team__fly-op" />`;
+    const eq = Array.isArray(u.eq) ? u.eq : [];
+    const bars = eq.length ? html`<span class=${cx('team__fly-eq', eq.length > 3 && 'is-many')} aria-hidden="true">
+      ${eq.map((f, k) => html`<i key=${k} class=${f ? 'is-fused' : null}></i>`)}</span>` : null;
+    const thumb = html`<${UnitThumb} kind="chess" id=${u.id} rec=${flyOpRec(u)} size="xs" golden=${!!u.golden} class="team__fly-op" />`;
+    if (!onOp) return html`<span key=${`${u.id}:${i}`} class="team__fly-opcell">${bars}${thumb}</span>`;
     const name = data.lookup('chess', u.id)?.name || charName(u.id) || u.id;
-    return html`<button type="button" key=${`${u.id}:${i}`} class="team__fly-opbtn" title=${name} aria-label=${name}
-      onClick=${() => onOp(u)}>${thumb(u)}</button>`;
+    const label = [name, u.golden ? t('精锐') : null, eq.length ? `${t('装备')} ${eq.length}` : null].filter(Boolean).join(' · ');
+    return html`<button type="button" key=${`${u.id}:${i}`} class="team__fly-opcell team__fly-opbtn" title=${label} aria-label=${label}
+      onClick=${() => onOp(u)}>${bars}${thumb}</button>`;
   });
 }
 
@@ -305,8 +337,10 @@ function FlyOps({ ops, onOp = null }) {
 function FlyBand({ bandId, owner = null, onOpen = null }) {
   const b = typeof bandId === 'string' && bandId ? data.lookup('bands', bandId) : null;
   if (!b) return html`<div class="team__fly-band" role="group" aria-label=${t('策略')}></div>`;
+  // the official square carries a magnifier in its lower right corner (it opens the strategy, as here)
   return html`<button type="button" class="team__fly-band is-clickable" aria-label=${t('策略')} title=${b.name || ''}
-    onClick=${(e) => onOpen?.(bandId, owner, e.currentTarget)}><${BandIcon} bandId=${bandId} /></button>`;
+    onClick=${(e) => onOpen?.(bandId, owner, e.currentTarget)}><${BandIcon} bandId=${bandId} />
+    <span class="team__fly-band__zoom" aria-hidden="true"><${Icon} name="search" /></span></button>`;
 }
 
 /** Band details anchored to the right of the flyout (fixed, so the per-cell scrollers cannot clip it). */
@@ -328,21 +362,16 @@ function BandPopup({ band, onClose }) {
   </div>`;
 }
 
-function BondsToggle({ open, onToggle }) {
-  const label = open ? t('收起同盟盟约速查') : t('展开同盟盟约速查');
-  return html`<button type="button" class=${cx('team__bonds-toggle', open && 'is-open')}
-    aria-expanded=${String(open)} aria-controls="team-bonds" title=${label} aria-label=${label}
-    onKeyDown=${(e) => { if (e.key === ' ') e.stopPropagation(); }}
-    onClick=${onToggle}><${Icon} name=${open ? 'chevronLeft' : 'chevronRight'} /></button>`;
-}
-
 /**
- * 「同盟盟约速查」: the toggle bar and the window. A row is a three-column grid — bonds 1fr, on-field operators 1fr,
- * the strategy square — so both halves take the same width and the strategy always shares its row. Rows mirror the
+ * 「同盟盟约速查」: the window, opened by a tap on a teammate's avatar (the official flow has no toggle of its own; the
+ * owner, 2026-11-29), laid out like the official panel (the owner's screenshot, 2026-11-30): one dark backdrop from the
+ * screen's left edge behind the roster (TeamPanel's `.team__fly-bg`) with each seat's grey cells on it. A row is a
+ * three-column grid — bonds, on-field operators (the official widths, about 0.63 : 1), the strategy square — so the
+ * strategy always shares its row. Rows mirror the
  * roster heights (`rowH`, measured by TeamPanel), so expanding a 「前往查看」 row does not shift the rest. Every cell
  * pans sideways on its own (mouse drag or native touch pan); each close/reopen starts at the leftmost bond again.
  */
-function BondsFlyout({ players, myId, open, onToggle, onBond = null, flyOps = null, seatBonds = null, onOp = null, rowH = null, layersDisabled = false }) {
+function BondsFlyout({ players, myId, open, onBond = null, flyOps = null, seatBonds = null, onOp = null, rowH = null, layersDisabled = false }) {
   const rows = useRef(null);
   const drag = useRef(null);
   const dragged = useRef(false);
@@ -421,7 +450,6 @@ function BondsFlyout({ players, myId, open, onToggle, onBond = null, flyOps = nu
     </div>`;
   };
   return html`<div class=${cx('team__fly', open && 'is-open')}>
-    <${BondsToggle} open=${open} onToggle=${onToggle} />
     ${open ? html`<div class="team__fly-window" id="team-bonds" role="region" aria-label=${t('同盟盟约速查')}>
       <div class="team__fly-rows" ref=${rows} onPointerDown=${down} onPointerMove=${move}
         onPointerUp=${up} onPointerCancel=${up} onClickCapture=${clickCapture}>${players.map(row)}</div>
@@ -461,6 +489,8 @@ export function TeamPanel({ pub, myId, watching, bubbles, emotes = [], emoteNow 
   const aside = useRef(null);
   // the playerId whose avatar just called onWatch, so the other click of a double-click does not open the view again
   const askedAt = useRef(/** @type {{ id: string|null, at: number }} */ ({ id: null, at: 0 }));
+  // the teammate whose avatar opened 同盟盟约速查 and when (toggleFly below; a hook, so it sits above the early return)
+  const flyBy = useRef(/** @type {{ id: string|null, at: number }} */ ({ id: null, at: 0 }));
   const phaseKey = `${pub?.phase}:${pub?.round}`;
   useEffect(() => { setOpenPid(null); }, [phaseKey, watching, observe?.observing]);
   const sections = poolGroupSections(pub);
@@ -513,10 +543,10 @@ export function TeamPanel({ pub, myId, watching, bubbles, emotes = [], emoteNow 
       }
       return Math.round(widest);
     };
-    // closed: the bar sits at the roster's right edge (CSS `left: 100%`), which follows the 正在查看 eye badge by
-    // itself; the measured px anchor is only written while the window is open
+    // the measured px anchor is only written while the window is open
     if (!bondsOpen) {
       el.style.removeProperty('--fly-left');
+      el.style.removeProperty('--fly-x0');
       return undefined;
     }
     let frame = null;
@@ -525,7 +555,6 @@ export function TeamPanel({ pub, myId, watching, bubbles, emotes = [], emoteNow 
     // operators) split what is left.
     const layout = (heights) => {
       const box = el.getBoundingClientRect();
-      const bar = el.querySelector('.team__bonds-toggle')?.getBoundingClientRect().width || 44;
       const vw = globalThis.innerWidth || document.documentElement.clientWidth || 1920;
       const square = heights.length ? Math.round(Math.min(...heights)) : 64;
       const left = anchor();
@@ -535,11 +564,13 @@ export function TeamPanel({ pub, myId, watching, bubbles, emotes = [], emoteNow 
       const reserve = fxRect && fxRect.width > 0 ? Math.round(vw - fxRect.left) + 8 : 18;
       el.style.setProperty('--fly-left', `${left}px`);
       el.style.setProperty('--fly-square', `${square}px`);
-      // the strategy square is a column of the window's row, so only the bar and the reserved gutter come off the width
-      let width = Math.round(vw - box.left - left - bar - reserve);
+      // the backdrop starts at the screen's left edge, behind the roster (game.css .team__fly-bg)
+      el.style.setProperty('--fly-x0', `${Math.max(0, Math.round(box.left))}px`);
+      // the strategy square is a column of the window's row, so only the reserved gutter comes off the width
+      let width = Math.round(vw - box.left - left - reserve);
       // a short viewport (640×360) lifts the shop's 剩余可放置角色 / 冻结 / 刷新 into the roster's height: the window ends
       // left of them, so a tap there still reaches the button (and closes the flyout) instead of landing in `.team`
-      const start = box.left + left + bar;
+      const start = box.left + left;
       for (const tool of document.querySelectorAll('.shopbar__tools .toolbtn, .shopbar__tools .shopbar__remain')) {
         const r = tool.getBoundingClientRect();
         if (r.width > 0 && r.top < box.bottom && r.bottom > box.top && r.right > start) width = Math.min(width, Math.round(r.left - start - 8));
@@ -591,7 +622,18 @@ export function TeamPanel({ pub, myId, watching, bubbles, emotes = [], emoteNow 
   const frameArt = team.size ? localAsset('ui/battle', 'bg_team_border') : null;
   const askedRecently = (p) => askedAt.current.id === p?.playerId && Date.now() - askedAt.current.at < AVATAR_CLICK_GAP_MS;
   const noteAsked = (p) => { askedAt.current = { id: p.playerId, at: Date.now() }; };
+  // 同盟盟约速查 follows the teammate avatars (the owner, 2026-11-29: no toggle beside the avatar): a tap on a teammate
+  // opens it, a second tap on the same teammate closes it, a tap on another teammate keeps it open. The second click
+  // of a double-click (PREP: opens that field, GitHub #131) does not close it again.
+  const toggleFly = (p) => {
+    const now = Date.now();
+    const same = bondsOpen && flyBy.current.id === p.playerId;
+    if (same && now - flyBy.current.at < AVATAR_CLICK_GAP_MS) return;
+    flyBy.current = { id: same ? null : p.playerId, at: now };
+    setBondsOpen(!same);
+  };
   const click = (p, self) => {
+    if (!self) toggleFly(p);
     if (!observe) {
       // your own row still goes home; a teammate already on screen (or just opened by this double-click) does not
       if (self || teammateClickWatches({ watching, player: p, askedRecently: askedRecently(p) })) {
@@ -613,10 +655,11 @@ export function TeamPanel({ pub, myId, watching, bubbles, emotes = [], emoteNow 
     if (!prepDblClickWatches({ phase: pub?.phase, self, observe, watching, player: p, askedRecently: askedRecently(p) })) return;
     e.preventDefault();
     setOpenPid(null);
+    setBondsOpen(false);
     noteAsked(p);
     onWatch(p);
   };
-  return html`<aside ref=${aside} class=${cx('team', compact && 'team--compact', scrollable && 'team--scrollable', many && 'team--many', grouped && 'team--grouped')} aria-label=${t('同盟成员')}>
+  return html`<aside ref=${aside} class=${cx('team', compact && 'team--compact', scrollable && 'team--scrollable', many && 'team--many', grouped && 'team--grouped', bondsOpen && 'has-fly')} aria-label=${t('同盟成员')}>
     <div class="team__list">
     ${sections.map(({ group, players: members }) => html`<div key=${members[0].playerId}
       class=${cx('team__section', group && 'team__pool-group')} style=${group ? `--pool-group-color:${group.color}` : undefined}
@@ -638,7 +681,9 @@ export function TeamPanel({ pub, myId, watching, bubbles, emotes = [], emoteNow 
       const groupTip = group ? t('{group}组 · 同组共享卡池', { group: group.label }) : null;
       const tip = [inTeam && !self ? `${title} · ${t('与你在同一战场')}` : title, groupTip, ...avatarBadgeTips(p)].filter(Boolean).join('\n');
       return html`<div key=${p.playerId} data-pid=${p.playerId} class=${cx('team__row', self && 'is-self', inTeam && 'is-team', watched && 'is-watched', p.alive === false && 'is-dead', open && 'is-open')}>
-        <button type="button" class="team__btn" onClick=${() => click(p, self)} onDblClick=${(e) => dblClick(e, p, self)} title=${tip} aria-label=${tip} aria-expanded=${observe && !self ? String(open) : undefined}>
+        <button type="button" class="team__btn" onClick=${() => click(p, self)} onDblClick=${(e) => dblClick(e, p, self)} title=${tip}
+          aria-expanded=${!self ? String(open || (bondsOpen && flyBy.current.id === p.playerId)) : undefined}
+          aria-controls=${!self && bondsOpen && flyBy.current.id === p.playerId ? 'team-bonds' : undefined}>
           <${PlayerAvatar} player=${p} self=${self} />
           ${damageLevel > 0 ? html`<${BossDamageBadge} pack=${badges?.pack || null} level=${damageLevel} still=${!!badges?.still} />` : null}
           ${inTeam ? html`<span class=${cx('team__frame', !frameArt && 'team__frame--plain')} style=${frameArt ? `--frame:url("${frameArt}")` : undefined} aria-hidden="true"></span>` : null}
@@ -685,7 +730,8 @@ export function TeamPanel({ pub, myId, watching, bubbles, emotes = [], emoteNow 
         </div>`;
       })}
     </div>` : null}
-    <${BondsFlyout} players=${players} myId=${myId} open=${bondsOpen} onToggle=${() => setBondsOpen((o) => !o)}
+    ${bondsOpen ? html`<div class="team__fly-bg" aria-hidden="true"></div>` : null}
+    <${BondsFlyout} players=${players} myId=${myId} open=${bondsOpen}
       onBond=${onBond} flyOps=${flyOps} seatBonds=${seatBonds} onOp=${onOp} rowH=${rowH} layersDisabled=${layersDisabled} />
   </aside>`;
 }

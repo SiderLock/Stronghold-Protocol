@@ -104,7 +104,8 @@ test('#995 wiring: the room sends no AI-priority switch (D004 fixes the order); 
   assert.doesNotMatch(SRC, /savePref\(AI_LAST_PREF/);
   // lobby.js: chained after room.create resolved (a refused create leaves the player's old room untouched), for the mode
   // just created; room.create itself carries no new key
-  assert.match(LOBBY, /\.\.\.\(lobbyRoomPlugins !== undefined \? \{ plugins: lobbyRoomPlugins \} : \{\}\),\n {2}\}\)\.then\(\(\) => sendRememberedAiLast\(mode, \(type, fields\) => net\.request\(type, fields\)\)\)\);/);
+  assert.match(LOBBY, /\.\.\.\(lobbyRoomPlugins !== undefined \? \{ plugins: lobbyRoomPlugins \} : \{\}\),\n {2}\}\)\.then\(\(\) => sendRememberedAiLast\(mode, \(type, fields\) => net\.request\(type, fields\)\)\)/);
+  assert.ok(!/fillAiSeats/.test(LOBBY), '搜寻队友 and its AI fill are gone (§37.402)');
   const createCall = LOBBY.slice(LOBBY.indexOf("net.request('room.create', {"), LOBBY.indexOf('}).then(() => sendRememberedAiLast'));
   assert.ok(createCall.includes('mode,') && createCall.includes('difficulty') && !createCall.includes('aiPicksLast'), 'no aiPicksLast key in room.create');
   assert.equal((LOBBY.match(/sendRememberedAiLast\(/g) || []).length, 2, 'defined once, called once (创建同盟 only, never on join)');

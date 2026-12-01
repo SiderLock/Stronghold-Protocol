@@ -1,4 +1,5 @@
 import { seedReleaseRead } from '../helpers/releaseNotes.js';
+import { seedLoadoutView } from '../helpers/loadoutView.js';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -63,6 +64,7 @@ describe('community UI: lobby header and shared DIY details', { skip: !enabled }
       if (revision) localStorage.setItem('sp.pref.announcements', JSON.stringify({ v: 1, suppressedRevision: revision }));
     }, lang, announcementRevision);
     await seedReleaseRead(page);
+    await seedLoadoutView(page); // written on the list view (the card view is the default since 2026-11-30)
     await page.goto(`http://127.0.0.1:${srv.port}/`, { waitUntil: 'networkidle0' });
     await page.waitForSelector('.lobby-screen');
     return { context, page };

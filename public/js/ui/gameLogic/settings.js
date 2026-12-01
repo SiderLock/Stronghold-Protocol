@@ -51,15 +51,21 @@ export const FRAME_LIMITS = Object.freeze([30, 60, 0]); // 0 keeps the browser/d
  *  of the operator's own model. A pure client preference (never sent): off, only this player's own pieces wear a skin.
  *  uiTheme: 设置「界面主题」 (docs/THEMES.md). Empty is the built-in 卫戍协议终端. A stored id is this browser's
  *  pack only — never sent, and it does not change a match.
- *  shopMarkSkill / shopMarkStandIn / shopMarkProgress: 设置 → 外观「卡面标记」 (the canvas shop's DOM
- *  overlay): the skill badge, 替补 / 自选, and the 可晋升 + owned-copy pips together. All on by default; only an
- *  explicit false hides a group. The DOM shop bar keeps its own marks: these switches belong to the canvas
- *  overlay (2026-11-22).
+ *  shopSkillIcon: 设置 → 外观「卡面技能图标展示」 — the 干员调配 skill badge on an operator card, in the DOM bar and the
+ *  canvas shop's overlay alike. Off by default: the official cards have no skill icon (the owner, 2026-11-29). It
+ *  replaces `shopMarkSkill` (on by default, so most stored profiles hold `true`): that key is dropped, not migrated.
+ *  shopMarkStandIn / shopMarkProgress: 设置 → 外观「卡面标记」 (the canvas shop's DOM overlay): 替补 / 自选, and the
+ *  可晋升 + owned-copy pips together. On by default; only an explicit false hides a group. The DOM shop bar keeps its
+ *  own marks for these two (2026-11-22).
  *  shopFoldRewardHint: 设置 → 操作「折叠商店时保留奖励按钮」 — the canvas shop keeps its reward pill on the folded
  *  tab while an offer is pending (the DOM bar's reminder pill has no canvas counterpart). Off by default: folding
  *  means "show me the board", so refresh/freeze and the reward pill all fold away unless the player asks otherwise.
+ *  classicUi: 设置 → 外观「经典界面」 (§37.398, the owner 2026-11-30): the remake's earlier screens the official-look
+ *  restorations replaced — 规程's lobby keeps the 独立模拟 / 同盟模拟 cards at the bottom right, 选择模拟协议 with the
+ *  numbered cells and the plate named 干员调配 (screens/lobby.js), and 干员调配 opens on its list by default. Off by
+ *  default: the official look. Only an explicit true turns it on.
  */
-export const DEFAULT_SETTINGS = Object.freeze({ bgm: 0.6, sfx: 0.8, voice: 0.8, voiceLang: 'cn', voiceNative: false, voiceOverrides: Object.freeze({}), muted: false, damageNumbers: true, officialDamageNumbers: false, ammoEnergyCount: false, fullscreenWakeLock: false, bondTimers: false, combatMetrics: false, watchDuringBattle: false, prepDeployFold: true, renderCache: false, adaptiveResolution: true, frameLimit: 0, quality: 'high', officialFx: 'auto', otherSkins: true, textSize: 'sm', uiTheme: '', themeMotion: true, arknightsCursor: false, keys: DEFAULT_HOTKEYS, shopMarkSkill: true, shopMarkStandIn: true, shopMarkProgress: true, shopFoldRewardHint: false });
+export const DEFAULT_SETTINGS = Object.freeze({ bgm: 0.6, sfx: 0.8, voice: 0.8, voiceLang: 'cn', voiceNative: false, voiceOverrides: Object.freeze({}), muted: false, damageNumbers: true, officialDamageNumbers: false, ammoEnergyCount: false, fullscreenWakeLock: false, bondTimers: false, combatMetrics: false, watchDuringBattle: false, prepDeployFold: true, renderCache: false, adaptiveResolution: true, frameLimit: 0, quality: 'high', officialFx: 'auto', otherSkins: true, textSize: 'sm', uiTheme: '', themeMotion: true, arknightsCursor: false, keys: DEFAULT_HOTKEYS, shopSkillIcon: false, shopMarkStandIn: true, shopMarkProgress: true, shopFoldRewardHint: false, classicUi: false });
 const QUALITIES = ['high', 'medium', 'low'];
 /** The values of 设置「官方特效」 (render/vfx/tier.js OFFICIAL_FX). Display order is off / low / medium / high. */
 export const OFFICIAL_FX_MODES = Object.freeze(['auto', 'off', 'low', 'lite', 'full']);
@@ -79,7 +85,7 @@ function ammoEnergyCountOf(r) {
  * Sanitize persisted settings. Retired keys `ammoCount` and `mysticEnergy` are read here and never returned.
  * @param {any} raw
  * @returns {{ bgm: number, sfx: number, voice: number, voiceLang: 'cn'|'jp'|'en'|'kr', voiceNative: boolean, voiceOverrides: Record<string, string>, muted: boolean, damageNumbers: boolean, officialDamageNumbers: boolean, ammoEnergyCount: boolean, fullscreenWakeLock: boolean, bondTimers: boolean, combatMetrics: boolean, prepDeployFold: boolean|'partial', quality: 'high'|'medium'|'low', officialFx: 'auto'|'off'|'low'|'lite'|'full', otherSkins: boolean,
- *   renderCache: boolean, adaptiveResolution: boolean, frameLimit: number, watchDuringBattle: boolean, arknightsCursor: boolean, textSize: 'sm'|'md'|'lg'|'xl', uiTheme: string, themeMotion: boolean, keys: Record<'buy'|'refresh'|'freeze'|'levelUp'|'retreat'|'sell'|'ready', string> }}
+ *   renderCache: boolean, adaptiveResolution: boolean, frameLimit: number, watchDuringBattle: boolean, arknightsCursor: boolean, textSize: 'sm'|'md'|'lg'|'xl', uiTheme: string, themeMotion: boolean, classicUi: boolean, keys: Record<'buy'|'refresh'|'freeze'|'levelUp'|'retreat'|'sell'|'ready', string> }}
  */
 const THEME_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
@@ -120,11 +126,13 @@ export function sanitizeSettings(raw) {
     // 主题动画: the official packs' looping tweens and clips (ui/prefab); off draws them still
     themeMotion: r.themeMotion !== false,
     // 卡面标记 (the canvas shop's DOM overlay): on unless the player switches a group off
-    shopMarkSkill: r.shopMarkSkill !== false,
+    shopSkillIcon: r.shopSkillIcon === true,
     shopMarkStandIn: r.shopMarkStandIn !== false,
     shopMarkProgress: r.shopMarkProgress !== false,
     // 折叠商店时保留奖励按钮: off unless explicitly asked for (folding hides the whole shop by default)
     shopFoldRewardHint: r.shopFoldRewardHint === true,
+    // 经典界面: the earlier remake screens only when the player asks for them (the official look is the default)
+    classicUi: r.classicUi === true,
     keys: sanitizeHotkeys(r.keys),
   };
 }

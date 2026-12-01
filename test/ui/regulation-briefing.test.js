@@ -25,6 +25,9 @@ const { MatchEnemies } = await import('../../public/js/ui/matchEnemies.js');
 const { StagePreview, StageMap, stagePreviewChoice, stagePreviewCells, stagePreviewKeys, STAGE_PREVIEW_CROP, STAGE_PREVIEW_ZOOM } = await import('../../public/js/ui/stagePreview.js');
 const { Img, RichText } = await import('../../public/js/ui/gameComponents.js');
 const { Tooltip } = await import('../../public/js/ui/components.js');
+const { getVersionData } = await import('../../server/data.js');
+const { GameData } = await import('../../server/match/gamedata.js');
+const { bannedChessForBonds } = await import('../../server/match/pool.js');
 
 function* walk(v) {
   if (Array.isArray(v)) { for (const x of v) yield* walk(x); return; }
@@ -133,10 +136,11 @@ test('规程 groups share one header; the covenant groups do not', () => {
   const model = bondModel();
   const open = MatchBondGroups({ model, panels: true, onPick() {}, onBond() {} });
   assert.equal([...walk(open)].filter((v) => v.type === RegulationHead).length, 1);
-  assert.equal([...walk(open)].filter((v) => hasClass(v, 'reg-group__n')).length, 2);
+  assert.equal([...walk(open)].filter((v) => hasClass(v, 'reg-group')).length, 2);
   const rows = [...walk(open)].filter((v) => v.type === MatchBondRow);
   assert.ok(rows.length >= 2);
   assert.ok(rows.every((row) => row.props.head === false));
+  // a settled choice outside the briefing (the draft's 本局信息): the ordinary row
   const settled = MatchBondGroups({ model: { ...model, choice: { ...model.choice, picked: 0 } }, panels: true, onPick() {}, onBond() {} });
   assert.equal(settled.type, MatchBondRow);
   assert.equal(settled.props.head.type, RegulationHead);
@@ -145,8 +149,37 @@ test('规程 groups share one header; the covenant groups do not', () => {
   assert.equal([...walk(plain)].filter((v) => v.type === MatchBondRow)[0].props.head, undefined);
 });
 
+test('the briefing (choosing): group 1 lit with ACTIVATED, the other one switch over the whole group, locked when ready', () => {
+  const model = bondModel();
+  const picks = [];
+  const lit = { ...model, choice: { ...model.choice, picked: 0 } };
+  const view = MatchBondGroups({ model: lit, panels: true, choosing: true, onPick: (i) => picks.push(i), onBond() {} });
+  const groups = [...walk(view)].filter((v) => hasClass(v, 'reg-group'));
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map((g) => hasClass(g, 'is-on')), [true, false]);
+  assert.equal([...walk(groups[0])].filter((v) => hasClass(v, 'reg-group__done')).length, 1);
+  assert.equal([...walk(groups[1])].filter((v) => hasClass(v, 'reg-group__done')).length, 0);
+  const btn = (g) => [...walk(g)].find((v) => hasClass(v, 'reg-group__pick'));
+  // the active group's switch is pressed and off (its discs keep their cards), the other's switches to it
+  assert.equal(btn(groups[0]).props['aria-pressed'], 'true');
+  assert.equal(btn(groups[0]).props.disabled, true);
+  assert.equal(btn(groups[1]).props['aria-pressed'], 'false');
+  assert.equal(btn(groups[1]).props.disabled, false);
+  btn(groups[1]).props.onClick();
+  assert.deepEqual(picks, [1]);
+  const rowOf = (g) => [...walk(g)].find((v) => v.type === MatchBondRow);
+  assert.equal(typeof rowOf(groups[0]).props.onBond, 'function');
+  assert.equal(rowOf(groups[1]).props.onBond, null);
+  // switched: the lit box moves; ready (disabled): no switch at all
+  const switched = MatchBondGroups({ model: { ...model, choice: { ...model.choice, picked: 1 } }, panels: true, choosing: true, onPick() {}, onBond() {} });
+  assert.deepEqual([...walk(switched)].filter((v) => hasClass(v, 'reg-group')).map((g) => hasClass(g, 'is-on')), [false, true]);
+  const ready = MatchBondGroups({ model: lit, panels: true, choosing: true, disabled: true, onPick() {}, onBond() {} });
+  assert.ok([...walk(ready)].filter((v) => hasClass(v, 'reg-group__pick')).every((b) => b.props.disabled === true));
+});
+
 test('BannedByBond groups operators by bond and repeats one who is in two', () => {
-  const view = BannedByBond({ model: bondModel(), onBond() {} });
+  // every bond greyed here (drawn): each one that lost members gets a group
+  const view = BannedByBond({ model: { ...bondModel(), stateOf: () => 'drawn' }, onBond() {} });
   const groups = [...walk(view)].filter((v) => hasClass(v, 'reg-banned__group'));
   assert.deepEqual(groups.map((v) => v.props['data-bond']), ['sargon', 'yan', 'extra']);
   const thumbs = (node) => [...walk(node)].filter((v) => v.type === BannedThumb).map((v) => v.props.id);
@@ -157,6 +190,58 @@ test('BannedByBond groups operators by bond and repeats one who is in two', () =
   assert.deepEqual(thumbs(rest), ['z']);
   const empty = BannedByBond({ model: { ...bondModel(), banned: [], perBond: new Map() } });
   assert.match(textOf(empty), /本局没有禁用干员/);
+});
+
+test('BannedByBond: a lit bond lists nobody; an operator banned through a greyed core is not shown under its lit add-on', () => {
+  // the official briefing (recording BV1hmWL6fEmQ) and the owner, 2026-11-30: 「没灰的一定不会有人被ban」 — in the list too
+  const model = { ...bondModel(), stateOf: (id) => (id === 'sargon' ? 'drawn' : null) };
+  const view = BannedByBond({ model, onBond() {} });
+  const groups = [...walk(view)].filter((v) => hasClass(v, 'reg-banned__group'));
+  assert.deepEqual(groups.map((v) => v.props['data-bond']), ['sargon'], 'yan and extra are lit: no group');
+  const thumbs = (node) => [...walk(node)].filter((v) => v.type === BannedThumb).map((v) => v.props.id);
+  assert.deepEqual(thumbs(groups[0]), ['a', 'b']);
+  const rest = [...walk(view)].find((v) => v.props?.['data-testid'] === 'banned-rest');
+  assert.deepEqual(thumbs(rest), ['c', 'z'], 'banned under no greyed bond: the headerless rest');
+  // nothing greyed: no groups at all, every banned operator in the rest
+  const none = BannedByBond({ model: { ...bondModel(), stateOf: () => null }, onBond() {} });
+  assert.equal([...walk(none)].filter((v) => hasClass(v, 'reg-banned__group')).length, 0);
+});
+
+test('the recorded co-op 终极 draw: 初雪 is banned and shown under grey 谢拉格 only; no lit bond shows a banned member (§37.396)', () => {
+  // recording BV1hmWL6fEmQ 1:20 (the same draw as test/match/bond-groups.test.js): five cores and five add-ons grey. The
+  // core-priority ban (§37.211) takes 初雪 (谢拉格 + 协防干员), 灵知 (谢拉格 + 迅捷) … with their add-ons lit; the official briefing
+  // lists them under 谢拉格 and marks no lit bond. The owner, 2026-11-30, saw ours mark lit add-ons in co-op (red ring,
+  // 「N 名干员无法出现」 and the list).
+  const data = getVersionData('act3autochess@V3_1');
+  const gd = new GameData(data, 'mode_multi_abyss');
+  const drawn = ['victoriaShip', 'kjeragShip', 'siracusaShip', 'ursusShip', 'iberiaShip', 'preciShip', 'skillfulShip', 'visiShip', 'indomShip', 'arcaneShip'];
+  const bannedChess = bannedChessForBonds(gd, drawn, []);
+  const pub = { modeId: 'mode_multi_abyss', bondDraw: 'regulation', drawnDisabledBonds: drawn, disabledBonds: drawn, bannedChess };
+  const model = matchInfoModel(pub, { bonds: Object.values(data.bonds), chess: (id) => data.chess[id] || null });
+  const litAddOn = (id) => data.chess[id].bonds.filter((b) => !data.bonds[b].isCore && !drawn.includes(b));
+  assert.ok(bannedChess.includes('chess_char_3_09_a'), '初雪 is banned');
+  assert.deepEqual(litAddOn('chess_char_3_09_a'), ['emptyShip'], 'with 协防干员 lit');
+  const throughCore = bannedChess.filter((id) => litAddOn(id).length);
+  assert.ok(throughCore.length >= 5, 'members of lit add-ons are banned through their grey cores');
+  // the counts: greyed bonds only
+  assert.ok([...model.perBond.keys()].every((id) => drawn.includes(id)));
+  assert.ok(model.perBond.get('kjeragShip') >= 9);
+  // the rows: every lit disc is the plain name with no list beside it
+  for (const [row, list] of [['核心盟约', model.core], ['附加盟约', model.addon]]) {
+    const view = MatchBondRow({ title: row, micro: '', bonds: list, model });
+    for (const b of list.filter((x) => !drawn.includes(x.bondId))) {
+      const tip = [...walk(view)].find((v) => v.type === Tooltip && v.key === b.bondId);
+      assert.deepEqual([tip.props.text, tip.props.aside], [b.name, null], `${b.name}: lit, nothing banned shown`);
+    }
+    assert.equal([...walk(view)].some((v) => hasClass(v, 'is-partial')), false);
+  }
+  // the 本局禁用干员 list: 初雪 under 谢拉格, 协防干员 has no group
+  const view = BannedByBond({ model, onBond() {} });
+  const groups = [...walk(view)].filter((v) => hasClass(v, 'reg-banned__group'));
+  assert.ok(groups.every((g) => drawn.includes(g.props['data-bond'])));
+  const kjerag = groups.find((g) => g.props['data-bond'] === 'kjeragShip');
+  assert.ok([...walk(kjerag)].some((v) => v.type === BannedThumb && v.props.id === 'chess_char_3_09_a'));
+  assert.equal([...walk(view)].some((v) => v.props?.['data-testid'] === 'banned-rest'), false, 'every banned operator sits under a grey bond');
 });
 
 test('a banned operator is the official grey portrait with the 禁用 corner; a drawn bond keeps its 阵容不完整 corner (round 83)', () => {
@@ -176,7 +261,7 @@ test('a banned operator is the official grey portrait with the 禁用 corner; a 
   assert.equal(byName.sargon.cross, false);
   assert.equal(byName.extra.cross, true);
   assert.equal(byName.extra.tag, null);
-  assert.equal(byName.yan.cross, false);
+  assert.equal(byName.yan, undefined, 'yan is lit: no group of its own (the official list, §37.387)');
   // no tier is reached before the match (§37.340 review): no disc carries one
   assert.deepEqual(discs.map((d) => d.props.tier), discs.map(() => undefined));
   // the CSS: portraits at the official proportions (rows of at most 7), tier mark bottom-left, the corner on the top-right

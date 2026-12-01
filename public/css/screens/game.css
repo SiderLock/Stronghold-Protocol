@@ -666,49 +666,82 @@
 @media (max-width: 767px) and (max-height: 520px) and (orientation: landscape) {
   .gm:not(.is-collapsed) .team--scrollable { bottom: calc(.34rem + 2 * max(.56rem, 32px, calc(34px * var(--sp-ui, 1))) + 6px); }
 }
-/* 「同盟盟约速查」 flyout: a 44px toggle bar at the roster's right edge and a window of one row per seat.
-   A row is a three-column grid — bonds 1fr, on-field operators 1fr, the strategy square — so the strategy always
-   shares its row and the two scrolling halves are equally wide. TeamPanel measures the roster's right edge, the
-   square and the right-hand 指令 column (--fly-left / --fly-square / --fly-w), so the window runs from the widest
-   row (the eye badge included) to the command column's left edge. */
-.team__fly { --fly-bar: max(.2rem, 32px, calc(44px * var(--sp-ui, 1))); --fly-ico: .52rem; position: absolute; top: 0; bottom: 0; left: var(--fly-left, 100%); z-index: 6; width: 0; pointer-events: none; }
-.team__bonds-toggle {
-  position: absolute; left: 0; top: 0; bottom: 0; width: var(--fly-bar); pointer-events: auto;
-  display: flex; align-items: center; justify-content: center; padding: 0;
-  color: var(--text-md); background: linear-gradient(90deg, rgba(8, 11, 10, .92), rgba(8, 11, 10, .62));
-  border: 1px solid var(--line-2); border-left: 0; border-radius: 0 3px 3px 0; cursor: pointer;
-  transition: background var(--t-fast), color var(--t-fast);
+/* 「同盟盟约速查」 flyout: a window of one row per seat beside the roster, opened by a tap on a teammate's avatar (no toggle bar: the owner, 2026-11-29).
+   Laid out like the official panel (the owner's screenshot of it, 2026-11-30): ONE dark backdrop that starts at the
+   screen's left edge and runs behind the roster to the window's right end (.team__fly-bg, a little taller than the rows:
+   --fly-pad), and on it each seat's row of grey cells — the bonds (discs with their names), the on-field operators
+   (portraits with their tier badge) and the strategy square (with a magnifier); the official widths are about
+   0.63 : 1 for bonds : operators. TeamPanel measures the roster's right edge, the square, the right-hand 指令 column and
+   the roster's left offset (--fly-left / --fly-square / --fly-w / --fly-x0), so the window runs from the widest row (the
+   eye badge included) to the command column's left edge. */
+.team__fly { --fly-ico: .44rem; --fly-pad: .07rem; position: absolute; top: 0; bottom: 0; left: var(--fly-left, 100%); z-index: 6; width: 0; pointer-events: none; }
+/* under the roster rows (z-index 0 against their 1 while the window is open; it comes after them in the aside, so the
+   rows keep their :nth-child places); a tap on it keeps the window open (it is inside .team) and never reaches the board
+   it covers */
+.team__fly-bg {
+  position: absolute; z-index: 0; left: calc(-1 * var(--fly-x0, .22rem)); top: calc(-1 * var(--fly-pad, .07rem)); bottom: calc(-1 * var(--fly-pad, .07rem));
+  width: calc(var(--fly-x0, .22rem) + var(--fly-left, 0px) + var(--fly-w, 0px));
+  background: rgba(9, 11, 12, .92); box-shadow: 0 .06rem .24rem rgba(0, 0, 0, .45); pointer-events: auto;
 }
-.team__bonds-toggle:hover, .team__bonds-toggle.is-open { color: var(--mint-400); background: rgba(13, 44, 36, .92); }
-.team__bonds-toggle .icon { width: .16rem; height: .16rem; }
+.team.has-fly .team__row { z-index: 1; }
 .team__fly-window {
-  position: absolute; left: var(--fly-bar); top: 0; bottom: 0; pointer-events: auto;
-  width: var(--fly-w, calc(100vw - 4rem)); padding: 0 6px;
+  position: absolute; left: 0; top: 0; bottom: 0; pointer-events: auto;
+  width: var(--fly-w, calc(100vw - 4rem)); padding: 0 .1rem 0 .06rem;
 }
 .team__fly-rows { display: flex; flex-direction: column; gap: .14rem; height: 100%; overflow: hidden; }
 .team__fly-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--fly-square, .86rem);
-  column-gap: 6px; align-items: center; height: var(--fly-row-h, .8rem); flex: none;
+  display: grid; grid-template-columns: minmax(0, .63fr) minmax(0, 1fr) var(--fly-square, .86rem);
+  column-gap: .1rem; align-items: center; height: var(--fly-row-h, .8rem); flex: none;
 }
-/* A row's height mirrors the roster (a 「前往查看」 row is taller), but the three boxes keep the square size and the
-   row's align-items centres them, so a grown bond/operator cell never outgrows the strategy square beside it. */
+/* A row's height mirrors the roster (a 「前往查看」 row is taller), but the cells keep the square size and the row's
+   align-items centres them, so a grown bond/operator cell never outgrows the strategy square beside it. */
 .team__fly-cell {
-  box-sizing: border-box; min-width: 0; height: var(--fly-square, .86rem); display: flex; align-items: center; padding: 0 6px;
-  background: rgba(6, 10, 9, .86); border-radius: 3px;
+  box-sizing: border-box; min-width: 0; height: var(--fly-square, .86rem); display: flex; align-items: center; padding: 0 .1rem;
+  background: rgba(255, 255, 255, .075); border-radius: 3px;
   overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x;
   scrollbar-width: none; cursor: grab;
 }
 .team__fly-cell::-webkit-scrollbar { width: 0; height: 0; }
 .team__fly-cell.is-dragging { cursor: grabbing; user-select: none; }
-/* An empty cell keeps the same backing: the three columns must still read as three boxes, so a seat with nothing in
-   this column cannot lose its cell edge (fork/main fix, owner request 2026-11-13). */
 .team__fly-cell.is-empty { padding: 0; }
 .team__fly-track { display: flex; align-items: center; gap: .1rem; width: max-content; }
+.team__fly-bonds .team__fly-track { gap: .12rem; }
 .team__fly-bonds .bond { --disc: var(--fly-ico); }
+.team__fly-bonds .bond__name { font-size: .13rem; font-weight: 500; text-shadow: 0 1px 3px #000; }
 /* a count with temporary layers reads gold, as on the strip (bond.css .bslot.has-temp-layers) */
 .team__fly-bonds .bond.has-temp-layers .bond__count { color: var(--gold-2); }
-.team__fly-ops .team__fly-track { gap: 6px; }
-.team__fly-ops .uthumb { --ut: var(--fly-ico); flex: none; }
+.team__fly-ops .team__fly-track { gap: .08rem; }
+/* The official portraits (the owner's screenshot and notes, 2026-11-30): square, about three quarters of the cell's
+   height, on a light grey ground; the tier badge in the lower left corner (inside the portrait: the cell clips what
+   sticks out), sized with the portrait, no px floor. An ELITE operator glows orange from the bottom of its portrait
+   (behind the art, whose ground is mostly transparent, plus a soft overlay for the opaque ones) instead of our gold
+   frame. Over the portrait, one bar per carried item: white a normal item, yellow a fused (二合一) one. */
+.team__fly-ops { --fly-op: calc(var(--fly-square, .86rem) * .76); }
+.team__fly-opcell { position: relative; display: block; flex: none; line-height: 0; }
+.team__fly-ops .uthumb { --ut: var(--fly-op); flex: none; }
+.team__fly-ops .uthumb .uthumb__art {
+  clip-path: none; border: 1px solid rgba(255, 255, 255, .32);
+  background: linear-gradient(180deg, #d8dcde, #98a0a4);
+}
+.team__fly-ops .uthumb .uthumb__tier { --tier-h: calc(var(--ut) * .3); top: auto; bottom: 0; left: 0; z-index: 2; }
+.team__fly-ops .uthumb.is-golden .uthumb__art {
+  border-color: rgba(255, 176, 96, .8); box-shadow: none;
+  background: linear-gradient(0deg, #ff7a10 0%, #ff9a3a 34%, #f2c494 66%, #d8dcde 100%);
+}
+.team__fly-ops .uthumb.is-golden::after {
+  inset: 0; z-index: 1; border: 0; clip-path: none; mix-blend-mode: screen;
+  background: linear-gradient(0deg, rgba(255, 122, 16, .6), rgba(255, 122, 16, 0) 45%);
+}
+.team__fly-eq {
+  position: absolute; left: 50%; top: 0; z-index: 3; transform: translate(-50%, -55%);
+  display: flex; gap: calc(var(--fly-op) * .05); pointer-events: none;
+}
+.team__fly-eq i {
+  display: block; flex: none; width: calc(var(--fly-op) * .22); height: calc(var(--fly-op) * .085); border-radius: 999px;
+  background: #f2f4f5; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 1px 2px rgba(0, 0, 0, .45);
+}
+.team__fly-eq i.is-fused { background: #ffcf33; }
+.team__fly-eq.is-many i { width: calc(var(--fly-op) * .16); }
 .team__fly-opbtn {
   flex: none; padding: 0; border: 0; background: none; line-height: 0; cursor: pointer;
   border-radius: 2px;
@@ -720,14 +753,21 @@
 .team__fly-opbtn:hover .uthumb { outline: 2px solid var(--mint-400); outline-offset: -2px; }
 .team__fly-opbtn:focus-visible { outline: 2px solid var(--mint-400); outline-offset: -2px; }
 .team__fly-band {
-  display: flex; align-items: center; justify-content: center;
+  position: relative; display: flex; align-items: center; justify-content: center;
   width: var(--fly-square, .86rem); height: var(--fly-square, .86rem);
-  background: rgba(6, 10, 9, .86); border-radius: 3px;
+  background: rgba(255, 255, 255, .075); border: 0; border-radius: 3px;
 }
-.team__fly-band .bandicon { --bi: calc(var(--fly-square, .86rem) - max(8px, .1rem)); background: transparent; }
+.team__fly-band .bandicon { --bi: calc(var(--fly-square, .86rem) * .88); background: transparent; }
+/* the official magnifier in the lower right corner */
+.team__fly-band__zoom {
+  position: absolute; right: calc(var(--fly-square, .86rem) * .04); bottom: calc(var(--fly-square, .86rem) * .04);
+  width: calc(var(--fly-square, .86rem) * .26); height: calc(var(--fly-square, .86rem) * .26); display: grid; place-items: center;
+  color: #fff; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9));
+}
+.team__fly-band__zoom .icon { width: 100%; height: 100%; }
 .team__fly-band .bandicon img { object-fit: contain; }
 /* a picked strategy is a button: it opens the band card beside the flyout */
-.team__fly-band.is-clickable { appearance: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.team__fly-band.is-clickable { appearance: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .team__fly-band.is-clickable:hover { outline: 2px solid var(--mint-400); outline-offset: -2px; }
 .team__fly-band.is-clickable:focus-visible { outline: 2px solid var(--mint-400); outline-offset: -2px; }
 /* fixed on purpose: the bond / operator cells are horizontal scrollers and would clip an absolutely placed card */
