@@ -29,7 +29,7 @@ let ds = null;
 
 /**
  * Run one task and return the winning candidate index.
- * @param {{ taskId: string, playerId: string, cap: number, limits?: { stage: number, tickBudget: number }, specs: object[] }} task
+ * @param {{ taskId: string, playerId: string, cap: number, limits?: { stage?: number, tickBudget?: number, compareLayerGains?: boolean, bossScreen?: { ticks: number, finalists: number } }, specs: object[] }} task
  */
 function rehearse(task) {
   if (!ds) throw new Error('simulation data not loaded');

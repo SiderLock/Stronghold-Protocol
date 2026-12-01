@@ -85,6 +85,17 @@ test('hooks see a snapshot: a nested emit keeps its own frame, and a hook remove
   ran.length = 0;
   b.emit('hit', {});
   assert.deepEqual(ran, ['remover'], 'and stays gone afterwards');
+
+  const events = [];
+  b.on('custom', ({ nested }) => {
+    events.push(nested ? 'inner' : 'outer');
+    if (!nested) {
+      b.on('custom', () => events.push('new'));
+      b.emit('custom', { nested: true });
+    }
+  });
+  b.emit('custom', {});
+  assert.deepEqual(events, ['outer', 'inner', 'new'], 'a new hook joins the nested emit and skips the outer emit');
 });
 
 test('scheduled timers: cancelling and adding one from inside a callback keeps the tick list consistent', () => {
@@ -157,7 +168,7 @@ test('the scratch buffers are emptied after a tick: nothing the sim dropped stay
   b.emit('hit', {});
   b.every(0.01, () => {}, { immediate: true });
   h.step();
-  const bufs = { emit: b._emitBufs, buff: b._buffScratch, due: b._dueBufs };
+  const bufs = { buff: b._buffScratch, due: b._dueBufs };
   for (const [name, list] of Object.entries(bufs)) {
     assert.ok(Array.isArray(list) && list.every((a) => a.length === 0), `the ${name} buffer holds nothing after the tick`);
   }

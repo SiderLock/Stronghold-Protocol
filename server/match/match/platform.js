@@ -204,6 +204,7 @@ export class MatchPlatform {
     if (!ps || ps.isBot || this.disposed) return;
     this.guard(() => {
       ps.connected = false;
+      if (this.phase === PHASE.PREP) this.maybeEndPrep();
       this.refreshDraftPriority(playerId);
       this.refreshUniteSkipVote();
       // A disconnected human's silence is never consent to a new setup.
@@ -226,6 +227,7 @@ export class MatchPlatform {
     this.guard(() => {
       const was = ps.connected;
       ps.connected = true;
+      if (this.phase === PHASE.PREP) this.maybeEndPrep();
       this.refreshDraftPriority(playerId);
       this.refreshUniteSkipVote();
       this._resync(ps);

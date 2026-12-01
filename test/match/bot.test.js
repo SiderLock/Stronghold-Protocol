@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildNormalWave } from '../../server/match/waves.js';
 import { PHASE } from '../../shared/constants.js';
-import { fieldModel, planLayout, rehearse, createRehearsalSteps, rangeTiles, REHEARSAL_VARIANTS, LAYOUT_PARAMS, botPickCard, botPickBand } from '../../server/match/bot.js';
+import { fieldModel, planLayout, rehearse, createRehearsalSteps, rangeTiles, REHEARSAL_VARIANTS, LAYOUT_PARAMS, botPickCard, botPickBand, arrangeSteps, runSteps } from '../../server/match/bot.js';
 import { createRegistry } from '../../server/match/effectsMeta.js';
 import { registerMeta, registerExtensionMeta, resetExtensions } from '../../server/sim/content/extensions.js';
 import { budgetUsed, charge, DEFAULT_BUDGET } from '../../server/sim/content/dsl/budget.js';
@@ -12,6 +12,30 @@ import { makeMatch, checkInvariants, give, giveItem, DATA } from './harness.js';
 import { makeBattle } from '../helpers/battleHarness.js';
 
 const soloBot = (o = {}) => makeMatch({ mode: 'solo', difficulty: 'NORMAL', seats: [{ seat: 0, playerId: 'ai_0', name: 'AI', isBot: true, connected: true }], ...o });
+
+test('crowded legacy seats keep all current-wave candidates, with automatic limits only on the default setting', () => {
+  const search = (bots, cap, boss = false, difficulty = 'NORMAL') => {
+    const h = makeMatch({ humans: 1, bots, difficulty, seed: 3, botRehearsal: cap }).start().toPrep();
+    const m = h.m, ps = m.order[1];
+    try {
+      m.startRound(boss ? m.gd.bossRound : 10);
+      h.toPrep(m.round);
+      ps.hand.fill(null); ps.board.clear(); ps.shop.level = m.gd.maxShopLevel; ps.recompute();
+      for (const id of ['1_06_a', '3_05_b', '2_06_b', '6_19_a', '4_06_b', '4_12_a']) give(m, ps, `chess_char_${id}`);
+      m.lastResults.set(ps.playerId, { perfect: true });
+      const job = runSteps(arrangeSteps(m, ps, { final: true, defer: true }));
+      assert.ok(ps.deployCount > 0);
+      assert.ok(job.inputs.length > 2);
+      return { limits: job.limits, cap: job.cap };
+    } finally { m.dispose(); }
+  };
+  assert.deepEqual(search(8).limits, { stage: 2, tickBudget: 0, compareLayerGains: true });
+  assert.equal(search(8, undefined, false, 'ABYSS').limits.compareLayerGains, false);
+  const boss = search(8, undefined, true);
+  assert.deepEqual(boss.limits, { bossScreen: { ticks: Math.floor(boss.cap / 2), finalists: 2 } });
+  assert.equal(search(7).limits, null);
+  assert.equal(search(8, 6).limits, null);
+});
 
 test('AI previews suppress unused render events and produce the same battle result', () => {
   const h = soloBot({ seed: 4 }).start().toPrep();

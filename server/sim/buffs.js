@@ -231,3 +231,21 @@ export function aggregateMods(buffs) {
   }
   return { add, mul, flags, shield, permRangeExtend };
 }
+
+/** Multiplier on one flat stat, excluding the effect being recomputed (鼓舞 / DEF reduction). These auras
+ * only need two entries of aggregateMods, and can refresh on many targets in one tick. */
+export function buffStatFactor(buffs, exceptKey, stat) {
+  const pctKey = stat + 'Pct', mulKey = stat + 'Mul';
+  let pct = 0, mul = 1;
+  for (const b of buffs) {
+    if (b.key === exceptKey || !b.mods) continue;
+    for (const key in b.mods) {
+      if (key !== pctKey && key !== mulKey) continue;
+      const value = b.mods[key];
+      if (!Number.isFinite(value)) continue;
+      if (key === pctKey) pct += value * b.stacks;
+      else mul *= b.stacks === 1 ? value : powi(value, b.stacks);
+    }
+  }
+  return Math.max(0, 1 + pct) * mul;
+}

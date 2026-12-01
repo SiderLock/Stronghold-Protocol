@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RehearsalRun } from '../../server/sim/rehearsal.js';
 
-function candidate({ ticks = 5, leaks = 0, reason = 'cleared', errors = 0, fail = false } = {}) {
+function candidate({ ticks = 5, leaks = 0, gains = 0, reason = 'cleared', errors = 0, fail = false } = {}) {
   let n = 0;
   return { finished: false,
     step() { if (fail) throw new Error('step'); if (++n >= ticks) this.finished = true; },
     forceEnd() { this.finished = true; reason = 'timeout'; },
-    result() { return { reason, errors, perPlayer: { p: { killed: 10, leaked: Array.from({ length: leaks }, () => ({})) } } }; },
+    result() { return { reason, errors, perPlayer: { p: { killed: 10, layerGains: { bond: gains }, leaked: Array.from({ length: leaks }, () => ({})) } } }; },
   };
 }
 function run(options, entries) {
@@ -17,6 +17,17 @@ test('adaptive completes initial three then stops only on complete zero', () => 
   const r = run({ stage: 3, tickBudget: 120 }, [{}, {}, {}, { leaks: 2 }]);
   r.run();
   assert.equal(r.index, 3); assert.equal(r.totalTicks, 15); assert.equal(r.stopReason, 'zero');
+});
+test('crowded clean clears retain candidates that may improve bond layers for the hidden core', () => {
+  const limits = { stage: 2, compareLayerGains: true };
+  const growing = run(limits, [{ gains: 2 }, {}, { gains: 7 }]);
+  growing.run();
+  assert.equal(growing.score.index, 2);
+  assert.equal(growing.stopReason, 'exhausted');
+  const clear = run(limits, [{}, {}, {}]);
+  clear.run();
+  assert.equal(clear.index, 2);
+  assert.equal(clear.stopReason, 'zero');
 });
 test('timeout, errors, missing result, factory/step failure never certify zero', () => {
   for (const entry of [{ reason: 'timeout' }, { errors: 1 }, { ticks: 100 }, { fail: true }]) {

@@ -161,6 +161,11 @@ skips the original picker's RNG draw). Regenerate both comparison runs with this
 Keep seeds, difficulty and rehearsal counts
 identical in comparisons; use `--jobs 1` for timing, since parallel load inflates the timings.
 
+For this fork, `--configs coop20:NORMAL --version act3autochess@V3_1 --jobs 1` runs twenty bot seats in
+规程·序列Ⅰ. Single-process records include `cpuMs` for the full match alongside `ms` for elapsed time.
+Use the same benchmark script for both revisions. Earlier scripts capped co-op at four seats even when the
+label said `coop20` and dropped the options that disable graphical events in a rehearsal.
+
 终极 (ABYSS) is the hard target for both kinds of seat (history §35.62): compare with
 `node tools/botbench.mjs --configs solo:ABYSS,coop4:ABYSS --seeds 20 --seed 1 --json …`, and keep FUNNY / NORMAL /
 HARD from getting worse (`--configs solo:FUNNY,solo:NORMAL,solo:HARD,coop4:FUNNY,coop4:NORMAL,coop4:HARD --seeds 10`).

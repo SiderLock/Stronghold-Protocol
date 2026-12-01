@@ -223,6 +223,19 @@ public snapshots, reconnects and input replay retain the choice. Covenant draws 
 
 ### 6.6 AI players (bot.js)
 
+In the capacity fork's fixed-group co-op rooms, once every online manual player is ready, any bot still waiting
+for its turn to start enters the ordinary preparation queue immediately. During the 1.5-second grace period the
+bot prioritises a playable formation and stops starting speculative battles. An online manual player becoming
+unready or the last such player leaving cancels the deadline. Grouped co-op bounty selection also checks for
+a grounded target the current formation can defeat if the lightest bounty flies and the field lacks anti-air
+attacks. The threshold and formation rules are in [META §1.5](../META.md#15-ai-player-botjs).
+In 规程 these bots retain 渡桥's 专享情报 while none of their deployed operators can roll at the current shop level
+from their group's shared stock or from their own DIY stock.
+
+With at least eight AI-controlled seats, legacy bots may finish their normal-wave search after a verified clear.
+In 险境模拟 (`NORMAL`) the bot also compares candidates for bond layers. On boss rounds every layout reaches the same halfway point
+before the bot chooses which battles to finish. [Preparation and scoring](../META.md#15-ai-player-botjs)
+
 Match selects a trusted server-side implementation through `botStrategies.js`: `opts.botStrategy` (registered ID
 or definition object), then `SP_BOT_STRATEGY`, then `legacy`. `opts.botStrategySeats`, then `SP_BOT_STRATEGY_SEATS`
 (`seat:id,…`, seats 0–3), override single seats; a seat without one plays the match's selection. The registry contains the unchanged

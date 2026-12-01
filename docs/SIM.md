@@ -1988,11 +1988,23 @@ window is [ASSUMED]; damage, attack timing and targeting are unchanged.
 
 ### Adaptive rehearsal limits
 
+The 20-seat fork also uses the shared runner for crowded legacy matches. Normal rounds use `stage: 2` and
+`tickBudget: 0` (unbounded total ticks). A completed, error-free clear with zero counted leaks can finish
+the search once two candidates have been considered. 险境模拟 (`NORMAL`) sets `compareLayerGains: true`. If the
+best layout earns bond layers, the remaining layouts also run so that a higher yield can help unlock the Hidden Core.
+
+For a boss, `bossScreen: { ticks, finalists }` runs each candidate to the same prefix of the original tick cap.
+The fork uses half the boss countdown and two finalists. The prefix comparison weights damage by counted leaks
+as in the full boss score. Candidate zero, candidates with no reliable positive damage and ties at the cutoff
+also finish. Survivors resume their own battle, including its random state and effects. Full results use the
+original candidate index to break ties. A late-starting operator can still overtake a positive prefix after the cutoff.
+
 The opt-in adaptive strategy passes `{ stage: 3, tickBudget: 6 * cap }` into RehearsalRun. Total ticks are
 separate from per-call `spent` replay counts; Node and Worker apply identical strict tick limits. Initial candidates
 retain order, followed by extension up to eight. Zero-leak stopping requires a completed, error-free `cleared`
 result for the evaluated player. Truncated candidates never certify zero or displace completed candidates.
-Default runs have no adaptive limits. See [BOT_STRATEGIES](BOT_STRATEGIES.md) for candidate and takeover details.
+Legacy runs with fewer than eight AI-controlled seats, or an explicit rehearsal count, use the original search.
+The [strategy reference](BOT_STRATEGIES.md) covers candidates and takeover.
 
 Blemishine S3 (§35.91): kit trigger DEFAULT overrides the guardian class condition, while rawRule retains TAKE_DAMAGE.
 No damage/heal settlement or other guardian trigger changes.

@@ -351,6 +351,30 @@ The rest of this section is the legacy server-run mode
 
 ### 1.5 AI player (bot.js)
 
+In a fixed-group room with at least six seats, the last online manual player's Ready starts the 1.5-second
+grace period. AI seats still waiting for their 900 ms + 350 ms/seat start delay can shop immediately through
+the shared work queue. During grace, a bot entering final placement uses its default and positional-trait
+planner directly. Local previews yield to seats still preparing. Withdrawing Ready, reconnecting an unready
+manual player, or losing the last online manual player releases the grace deadline.
+
+Grouped co-op bounty drafts also check the current field when the lowest-HP pick is airborne and the seat's
+deployed operators and summons have no anti-air attack. Among eligible ground cards the bot prefers the
+lightest whose estimated chance to clear all its targets is at least one half. [ASSUMED] This uses the existing
+exposure estimate against that target's armour, HP and route. If no ground option meets the threshold, the
+original pick stands.
+
+In grouped 规程 rooms the bot saves 渡桥's one-use 专享情报 until the current shop level and this seat's remaining
+stock can supply at least one deployed operator's base form. A first-round bot can use its four funds to field two
+operators before that command becomes useful.
+
+With eight or more living AI-controlled seats, the default legacy search compares at least two available normal
+layouts before it may stop on a clean, fully simulated clear. It continues through the remaining candidates when
+they all leak. In 险境模拟 (`NORMAL`), the bot also compares the remaining layouts when the best one earns bond layers toward the Hidden Core.
+Boss layouts get half the countdown each.
+The best two prefixes, the original layout, and ambiguous
+prefixes finish their rehearsals. Explicit `botRehearsal` counts and separately chosen strategies keep their own
+budgets. The scoring and time slicing are shared by the match, child process, and browser. [Search details](SIM.md#adaptive-rehearsal-limits)
+
 Capacity fork performance maintenance: real vanilla matches may execute detached layout rehearsals in the bounded
 `rehearsalPool` child processes (see [server settings](SERVER_SETTINGS.md#计算进程)). The existing heuristic, seeds,
 candidate comparison and preparation continuation are preserved; the parent applies an answer only while that seat's
@@ -791,6 +815,7 @@ Writes (validated, never throw on bad input; funds and available stock stay non-
 | `offerBountyChoice(cards, sourceItemId)` | 教鞭 only: open a PERSONAL choice of up to three of `cards` (cards.bounty entries) for this player — shuffled once with the meta rng, kept in `m.private.personalChoice` until the owner confirms one (`g.choice { idx, choiceId }`) or the prep's deadline / an AI seat picks (§2.5); returns the intent result (`{ ok }`, or `{ error, detail }` for a phase that is not PREP, a Ready player, a choice already open or no card — before any rng draw or id, so the Art stays in the hand) |
 | `toast(text, kind)` / `ticker(text)` / `giftTicker(fromName, chessId)` | messages |
 | `teammates()` / `player(playerId)` | ctx objects of other alive players (team effects) |
+| `teammates('bands')` | strategy views of the same teammates in seat order, each with `playerId`, `bandId()` and `commandEffectId` |
 | `teamMedicGranted()` | Whether this match has a confirmed Touch selection, including an eliminated/departed holder; only the retained 外勤医疗 grant uses this exception ([ASSUMED], §30.14) |
 
 ### 2.5 Items: consume-on-equip and Arts

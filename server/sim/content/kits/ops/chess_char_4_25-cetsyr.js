@@ -3,7 +3,7 @@
 
 import { COLS } from '../../../constants.js';
 import { canTargetEnemy } from '../../../targeting.js';
-import { aggregateMods } from '../../../buffs.js';
+import { buffStatFactor } from '../../../buffs.js';
 import {
   AURA, AURA_DUR, num, tbb, moduleBb, grid, enemyHasTag, whileDeployed, toggleBuff, skillActive, isSel, alt,
   withDefaults,
@@ -20,8 +20,7 @@ function inspire(battle, target, val, src, stat = 'atk') {
   const key = stat === 'hp' ? 'inspire:hp' : 'inspire';
   const cur = target.findBuff(key);
   if (cur && cur.data && cur.data.src !== src.id && cur.data.val > val && cur.timeLeft > 1e-6) return;
-  const { add, mul } = aggregateMods(target.buffs.filter((b) => b.key !== key));
-  const f = stat === 'hp' ? Math.max(0, 1 + (add.hpPct ?? 0)) * (mul.hpMul ?? 1) : Math.max(0, 1 + (add.atkPct ?? 0)) * (mul.atkMul ?? 1);
+  const f = buffStatFactor(target.buffs, key, stat);
   const flat = f > 1e-6 ? val / f : val;
   battle.addBuff(target, { key, mods: stat === 'hp' ? { hpFlat: flat } : { atkFlat: flat }, duration: AURA_DUR, source: src, visible: true, data: { src: src.id, val } });
 }

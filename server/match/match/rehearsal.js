@@ -37,7 +37,7 @@ export class MatchRehearsal {
   /**
    * Offer one bot prep's layout rehearsal to the current host.
    * @param {{ ps: import('../PlayerState.js').PlayerState, chosen: any[], plans: Array<Map<number, string>>,
-   *   inputs: object[], limits?: { stage: number, tickBudget: number } }} o the candidate plans and, per candidate, the preview battle options the server would build
+   *   inputs: object[], limits?: { stage?: number, tickBudget?: number, compareLayerGains?: boolean, bossScreen?: { ticks: number, finalists: number } } }} o the candidate plans and preview battle options
    *   its own `Battle` from (server/match/bot.js candidateOpts)
    * @returns {null | ReturnType<typeof createDelegatedRehearsalJob>} the job to drive, or null when the server should
    *   rehearse the candidates itself (delegation off, no host to ask, or the frame could not be sent)
@@ -184,16 +184,16 @@ export class MatchRehearsal {
    * disposed — a disposed match sends nothing at all (MatchMessaging.sendTo), and the page drops its own tasks when the
    * match on screen is over (public/js/battle/rehearsal.js clear, wired in main.js).
    */
-  /** Stop only the seat that a spectator inherited; its former bot must not apply a late layout. */
+  /** Cancel a seat's outstanding previews when its controller or prep schedule changes. */
   cancelSeatRehearsal(playerId) {
+    this._workerRehearsals.get(playerId)?.();
     for (const task of [...this._rehearsalTasks.values()]) {
       if (task.playerId === playerId) this._dropRehearsalTask(task, true);
     }
   }
 
   _cancelRehearsal() {
-    for (const task of this._workerRehearsals) task.cancel();
-    this._workerRehearsals.clear();
+    for (const cancelPreview of this._workerRehearsals.values()) cancelPreview();
     for (const task of [...this._rehearsalTasks.values()]) {
       // A pool task is cancelled locally even in a disposed match: no frame is involved (the host is not told
       // anything there), and its thread must stop stepping once no match is waiting for the pick.

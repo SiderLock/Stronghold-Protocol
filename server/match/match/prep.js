@@ -34,6 +34,8 @@ export const BOT_PREP_RESERVE_MS = Object.freeze({
  */
 export const BOT_READY_GRACE_MS = 1500;
 
+const seatedHuman = ps => ps.connected && !ps.botControlled;
+
 export class MatchPrep {
   enterPrep() {
     this.cancel(this._botReadyGrace);
@@ -83,7 +85,9 @@ export class MatchPrep {
    */
   scheduleBotPrep(ps, i = 0) {
     const round = this.round;
+    this.cancel(ps._botPrepStart);
     const token = (ps._botPrepToken = (ps._botPrepToken || 0) + 1);
+    this.cancelSeatRehearsal(ps.playerId);
     const valid = () => this.phase === PHASE.PREP && this.round === round && ps.alive && !ps.ready && ps.botControlled && ps._botPrepToken === token;
     const bounded = Number.isFinite(this.botSliceMs);
     const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -128,15 +132,32 @@ export class MatchPrep {
     };
     /** The rehearsal's slices, once the job simulates locally (nobody answered, or the server took it over). */
     const runJob = (job) => {
-      if (this.rehearsalPool && !sliceCtl && !job.limits && !job.workerTried) {
+      // The baseline layout is already on the board. Under the grouped-room Ready deadline,
+      // leave the computation slots to seats that still need to shop or deploy.
+      if (this._botReadyGrace) { finish(null); return; }
+      if (this.rehearsalPool && !sliceCtl && !job.limits?.tickBudget && !job.workerTried) {
         job.workerTried = true;
-        const task = this.rehearsalPool.submit({ inputs: job.inputs, cap: job.cap,
+        const task = this.rehearsalPool.submit({ inputs: job.inputs, cap: job.cap, limits: job.limits,
           playerId: ps.playerId, content: this.battleContent, rules: this.rules });
         if (task) {
-          this._workerRehearsals.add(task);
+          const release = () => this._workerRehearsals.get(ps.playerId) === cancelPreview
+            && this._workerRehearsals.delete(ps.playerId);
+          const cancelPreview = (resumePrep = false) => {
+            if (!release()) return;
+            task.cancel();
+            if (resumePrep) {
+              // Re-check the Ready grace in the next prep slice. A human can un-ready in between,
+              // in which case this same seat resumes its existing job without shopping again.
+              this.later(0, () => {
+                if (!valid()) return;
+                if (this._botReadyGrace) end(null);
+                else { job.workerTried = false; runJob(job); }
+              }, { work: 'bot' });
+            }
+          };
+          this._workerRehearsals.set(ps.playerId, cancelPreview);
           task.promise.then((index) => {
-            this._workerRehearsals.delete(task);
-            if (!valid()) return;
+            if (!release() || !valid()) return;
             this.later(0, () => {
               if (!valid()) return;
               job.best = job.plans[index] || job.best;
@@ -144,8 +165,7 @@ export class MatchPrep {
               finish(job);
             }, { work: 'bot' });
           }, (error) => {
-            this._workerRehearsals.delete(task);
-            if (!valid()) return;
+            if (!release() || !valid()) return;
             this.log.warn?.(`[match ${this.roomCode}] bot rehearsal fallback: ${error.message}`);
             this.later(0, () => { if (valid()) runJob(job); }, { work: 'bot' });
           });
@@ -154,6 +174,7 @@ export class MatchPrep {
       }
       const slice = () => {
         if (!valid()) return;
+        if (this._botReadyGrace) { finish(null); return; }
         let done = true;
         try { done = job.run(this.botSliceMs, sliceCtl); } catch (e) { this.reportError(`bot ${ps.playerId} rehearsal`, e); }
         if (done) finish(job);
@@ -191,7 +212,9 @@ export class MatchPrep {
         runJob(job);
       });
     };
-    this.later(this.scaled(DELAYS.BOT_ACTION + i * DELAYS.BOT_STAGGER), () => {
+    const delay = this._botReadyGrace ? 0 : this.scaled(DELAYS.BOT_ACTION + i * DELAYS.BOT_STAGGER);
+    ps._botPrepStart = this.later(delay, () => {
+      ps._botPrepStart = null;
       if (!valid()) return;
       if (this.botFor(ps).decide?.(this, ps, { kind: 'prep', valid, complete: () => ps.ready,
         fallback: () => this.later(0, begin, { work: 'bot' }) })) return;
@@ -199,30 +222,34 @@ export class MatchPrep {
     }, { work: 'bot' });
   }
 
-  onReadyChanged(ps) {
+  onReadyChanged() {
     this.markPublic();
-    void ps;
     this.maybeEndPrep();
   }
 
   maybeEndPrep() {
     if (this.emergencyFrozen) return;
-    if (this.phase !== PHASE.PREP || this._prepEndQueued) return;
+    if (this.phase !== PHASE.PREP) return;
     const alive = this.alivePlayers();
     if (!alive.length) return;
     if (alive.every((p) => p.ready)) { this.queuePrepEnd(); return; }
     // 固定分组房间：真人全部准备后，不再让整轮等 AI 的分片预演走完倒计时。给 AI 一小段宽限，然后按 prepDeadline
     // 的收尾方式结束本轮。只有真正的多组对局（6 人以上）且至少有一名未托管的真人在座时才这样；纯 AI 局、全员
     // 托管的局和官方 golden 覆盖的单组房间保持原节奏。
-    if ((this.poolGroups?.length || 0) < 2 || this._botReadyGrace) return;
-    const humans = alive.filter((p) => !p.botControlled);
-    if (!humans.length || !humans.every((p) => p.ready)) return;
+    if ((this.poolGroups?.length || 0) < 2) return;
+    const humans = alive.filter(seatedHuman);
+    if (!humans.length || !humans.every((p) => p.ready)) {
+      this.cancel(this._botReadyGrace);
+      this._botReadyGrace = null;
+      return;
+    }
+    if (this._botReadyGrace) return;
     const round = this.round;
     this._botReadyGrace = this.later(BOT_READY_GRACE_MS, () => {
       this._botReadyGrace = null;
       if (this.phase !== PHASE.PREP || this.round !== round) return;
       const cur = this.alivePlayers();
-      const seated = cur.filter((p) => !p.botControlled);
+      const seated = cur.filter(seatedHuman);
       if (!seated.length || !seated.every((p) => p.ready)) return;
       for (const ps of cur) {
         if (ps.ready) continue;
@@ -233,7 +260,14 @@ export class MatchPrep {
         ps.dirty();
       }
       this.queuePrepEnd();
-    }, { work: 'bot' });
+    });
+    // The baseline is already placed for seats waiting on the child. Free the pool and wake their prep-end steps.
+    for (const cancelPreview of this._workerRehearsals.values()) cancelPreview(true);
+    // The last bot's presentation delay can exceed the whole grace period. Queue each pending start
+    // immediately through the same sliced scheduler. A seat already shopping keeps its job.
+    for (const ps of alive) {
+      if (ps.botControlled && !ps.ready && ps._botPrepStart) this.scheduleBotPrep(ps);
+    }
   }
 
   /** End the prep once every alive seat is Ready (the deadline stays armed until the phase really ends). */

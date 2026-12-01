@@ -569,7 +569,7 @@ export function duckReplace(ctx, spawns, p, ownerPlayerId, { routes = null, side
 const duckGlobal = {
   onBattleStart(ctx, ev) {
     if (!ev || !DUCK_KINDS.has(ev.kind) || !Array.isArray(ev.spawns)) return;
-    const holder = [ctx, ...ctx.teammates()].find(t => duckParams(t.bandId(), t.commandEffectId));
+    const holder = [ctx, ...ctx.teammates('bands')].find(t => duckParams(t.bandId(), t.commandEffectId));
     if (!holder) return;
     const p = duckParams(holder.bandId(), holder.commandEffectId);
     if (!p || ctx.round < int(p.round, 1)) return;
@@ -618,7 +618,7 @@ export function registerMeta(registry) {
   registry.global('bands_ducklord', duckGlobal);
   registry.global('bands_devices', {
     onRoundStart(ctx) {
-      for (const holder of [ctx, ...ctx.teammates()]) {
+      for (const holder of [ctx, ...ctx.teammates('bands')]) {
         for (const b of buffsOf(bandRecord(holder.bandId()))) {
           if (b.key !== 'auto_chess_change_map') continue;
           for (const [alias, on] of Object.entries(b.p)) if (alias.startsWith('trap_') && alias.includes('#')) ctx.setDeviceActive(alias, !!on);

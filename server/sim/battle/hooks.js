@@ -14,10 +14,17 @@ export class BattleHooks {
   // =============================================================================================================
   // hook bus
 
+  // An emit iterates the current list directly. When a callback edits it, publish a copy for later/nested emits;
+  // already-running emits retain the original order and see immediately removed handles through h.removed.
+  _writableHooks(name) {
+    const list = this._hooks[name];
+    return list && this._emitDepth > 0 ? (this._hooks[name] = list.slice()) : list;
+  }
+
   on(name, fn, opts = {}) {
     if (typeof fn !== 'function') return null;
     const h = { name, fn, priority: Number(opts.priority) || 0, owner: opts.owner ?? null, seq: ++hookSeq, removed: false, once: !!opts.once };
-    const list = this._hooks[name] ?? (this._hooks[name] = []);
+    const list = this._writableHooks(name) ?? (this._hooks[name] = []);
     let i = list.length;
     while (i > 0 && list[i - 1].priority < h.priority) i--; // loop-cap: hook list length
     list.splice(i, 0, h);
@@ -28,7 +35,7 @@ export class BattleHooks {
     if (nameOrHandle && typeof nameOrHandle === 'object') {
       const h = nameOrHandle;
       h.removed = true;
-      const list = this._hooks[h.name];
+      const list = this._writableHooks(h.name);
       if (list) {
         const i = list.indexOf(h);
         if (i >= 0) list.splice(i, 1);
@@ -36,7 +43,7 @@ export class BattleHooks {
       }
       return;
     }
-    const list = this._hooks[nameOrHandle];
+    const list = this._writableHooks(nameOrHandle);
     if (!list) return;
     for (let i = list.length - 1; i >= 0; i--) if (!fn || list[i].fn === fn) { list[i].removed = true; list.splice(i, 1); }
     if (!list.length) delete this._hooks[nameOrHandle];
@@ -45,7 +52,7 @@ export class BattleHooks {
   /** Remove every hook and scheduled callback registered with `owner`. */
   offOwner(owner) {
     for (const name of Object.keys(this._hooks)) {
-      const list = this._hooks[name];
+      const list = this._writableHooks(name);
       for (let i = list.length - 1; i >= 0; i--) if (list[i].owner === owner) { list[i].removed = true; list.splice(i, 1); }
       if (!list.length) delete this._hooks[name];
     }
@@ -64,17 +71,12 @@ export class BattleHooks {
       return ctx;
     }
     const d = this._emitDepth++;
-    // The hooks are iterated over a snapshot (a handler may add / remove hooks): one buffer per nesting level, reused
-    // across emits — this runs several times a tick, so a fresh `slice()` per call was pure garbage.
-    const arr = (this._emitBufs ?? (this._emitBufs = []))[d] ?? (this._emitBufs[d] = []);
-    arr.length = list.length;
-    for (let i = 0; i < list.length; i++) arr[i] = list[i];
     this._frameCtx[d] = ctx;
+    this._frameName[d] = name;
     try {
-      for (let i = 0; i < arr.length; i++) {
-        const h = arr[i];
+      for (let i = 0; i < list.length; i++) {
+        const h = list[i];
         if (h.removed) continue;
-        this._frameName[d] = name;
         this._frameOwner[d] = h.owner;
         try { h.fn(ctx, this); } catch (e) { this._handlerError(`hook:${name}`, h.owner, e); }
         if (h.once) this.off(h);
@@ -82,7 +84,6 @@ export class BattleHooks {
       }
     } finally {
       this._emitDepth--;
-      arr.length = 0; // drop the snapshot's references: a hook removed after this emit must not stay reachable
     }
     return ctx;
   }

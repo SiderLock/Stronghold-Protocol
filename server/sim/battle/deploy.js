@@ -186,7 +186,7 @@ export class BattleDeploy {
     this._toRelease = [];
     if (!set.size) return;
     for (const name of Object.keys(this._hooks)) {
-      const list = this._hooks[name];
+      const list = this._writableHooks(name);
       let w = 0;
       for (let i = 0; i < list.length; i++) {
         const h = list[i];

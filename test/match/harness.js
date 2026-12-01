@@ -80,7 +80,7 @@ export function makeMatch(o = {}) {
     timerScale: o.timerScale,
     // bot layout rehearsal (extra simulated battles per bot prep) is off unless a test asks for it: it multiplies the
     // simulation work of full-match suites; test/match/bot.test.js covers it
-    botRehearsal: o.botRehearsal ?? 0,
+    botRehearsal: Object.hasOwn(o, 'botRehearsal') ? o.botRehearsal : 0,
     botStrategy: o.botStrategy,
     botStrategySeats: o.botStrategySeats,
     externalAI: o.externalAI,

@@ -12,8 +12,10 @@ export function createWorkQueue({ budgetMs = WORK_SLICE_MS, now = clock,
   let timer = null, running = false, lastSlowAt = -Infinity;
   function arm() {
     if (timer != null || running || !waiting.size) return;
+    // A runnable slice must wake Node even while every socket is idle. An unref'ed
+    // immediate can sleep until the next network event or deadline. The queue
+    // releases its handle as soon as it drains or the last task is cancelled.
     timer = defer(drain);
-    timer?.unref?.();
   }
   function drain() {
     timer = null;

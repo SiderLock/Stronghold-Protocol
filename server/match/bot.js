@@ -453,8 +453,31 @@ export function botPickCard(m, ps, cards, available) {
     s += m.rngBots() * 0.5;
     if (s > bestScore) { bestScore = s; best = i; }
   }
+  // In a grouped co-op draft the lightest bounty can be a drone that the current lineup cannot
+  // shoot. Only reconsider that pick, against grounded alternatives the board can actually cover.
+  const picked = cards[best];
+  if (m.poolGroups?.length > 1 && picked?.kind === 'bounty' && airborneBounty(m.gd, picked)) {
+    const gd = ps.gd || m.gd;
+    const hasAir = [...ps.board.values()].some(p => hitsFly(p.kind === 'token' ? gd.token(p.id) : gd.chess(p.id)));
+    if (!hasAir) {
+      let lowestHp = Infinity;
+      for (const i of available) {
+        const card = cards[i];
+        if (card?.kind !== 'bounty' || airborneBounty(gd, card)) continue;
+        const hp = bountyHp(m, card);
+        // [ASSUMED] Prefer a grounded card if the exposure model expects an even chance or better
+        // to clear all of its units. Keep the usual lowest-HP pick when even those alternatives are poor.
+        if (hp < lowestHp && bountyKillChance(m, ps, card) ** Math.max(1, card.count || 1) >= 0.5) {
+          lowestHp = hp;
+          best = i;
+        }
+      }
+    }
+  }
   return best;
 }
+
+const airborneBounty = (gd, card) => isFlyKey(gd, card.enemyKey) || HOVER.has(card.enemyKey);
 
 /**
  * Chance that the own board as it stands (the 机变 draft comes before the prep) kills one enemy of a bounty card: the
@@ -472,7 +495,7 @@ export function bountyKillChance(m, ps, card) {
   const hp = Math.max(1, (e.stats.maxHp || 1000) * sc.hpMul);
   const def = e.stats.def || 0;
   const res = e.stats.res || 0;
-  const fly = isFlyKey(gd, card.enemyKey) || HOVER.has(card.enemyKey);
+  const fly = airborneBounty(gd, card);
   const same = model.routes.filter((r) => !!r.fly === fly);
   const pool = same.length ? same : model.routes;
   if (!pool.length) return 0.5;
@@ -1661,6 +1684,23 @@ function armorFit(model, rec) {
 /** Tunables of the exposure model (tuned offline against the real simulation, tools/matchrun.mjs sweeps). */
 export const LAYOUT_PARAMS = Object.freeze({ hold: 4, kill: 1.5, secondHold: 0.5, healHold: 0.5, roadPenalty: 0.15, spread: 99 });
 
+const layoutGeometry = new WeakMap();
+function geometryOf(model) {
+  let geometry = layoutGeometry.get(model);
+  if (!geometry) {
+    // Share a dense index across routes, preserving the order of every visit for
+    // blocking and floating-point sums. Off-road tiles still count for body hits.
+    const ids = new Map();
+    const routes = model.routes.map((route) => ({ ...route, roadIds: route.tiles.map((key) => {
+      if (!ids.has(key)) ids.set(key, ids.size);
+      return ids.get(key);
+    }) }));
+    geometry = { ids, routes, placements: new WeakMap() };
+    layoutGeometry.set(model, geometry);
+  }
+  return geometry;
+}
+
 /**
  * Exposure model of a layout: every enemy of route ρ spends tileTime on each tile of its route (plus the hold time
  * of blockers standing on it: hold × blockCnt, later blockers on the same route secondHold ×, healer-covered
@@ -1670,41 +1710,51 @@ export const LAYOUT_PARAMS = Object.freeze({ hold: 4, kill: 1.5, secondHold: 0.5
 class Layout {
   constructor(model, params) {
     this.model = model;
+    this.geometry = geometryOf(model);
     this.p = params;
     this.units = []; // { rec, key, dps, air, ground, block, heal, cover: Set }
   }
 
-  value() {
-    const { routes } = this.model;
-    const p = this.p;
-    const cover = new Map(); // key → { g: dps on ground, a: dps on air }
-    const healCover = new Map();
+  coverage() {
+    const size = this.geometry.ids.size;
+    const ground = new Float64Array(size), air = new Float64Array(size);
+    const heal = new Float64Array(size), block = new Float64Array(size);
     for (const u of this.units) {
-      for (const k of u.cover) {
-        const e = cover.get(k) || { g: 0, a: 0 };
-        if (u.ground) e.g += u.dps;
-        if (u.air) e.a += u.dps;
-        cover.set(k, e);
-        if (u.heal) healCover.set(k, (healCover.get(k) || 0) + 1);
+      if (u.roadId !== undefined) block[u.roadId] += u.block;
+      for (let i = 0; i < size; i++) {
+        if (!u.roadCover[i]) continue;
+        if (u.ground) ground[i] += u.dps;
+        if (u.air) air[i] += u.dps;
+        if (u.heal) heal[i]++;
       }
     }
-    const blockAt = new Map();
-    for (const u of this.units) if (u.block > 0 && this.model.ground.has(u.key)) blockAt.set(u.key, (blockAt.get(u.key) || 0) + u.block);
+    return { ground, air, heal, block };
+  }
+
+  // Greedy placement tries many facings for the same next piece. Their already placed
+  // allies contribute exactly the same DPS, healing and block in every trial.
+  value(coverage = this.coverage(), candidate = null) {
+    const { routes } = this.geometry;
+    const p = this.p;
     let total = 0;
     for (const rt of routes) {
       let exp = 0;
       let lastBlock = -Infinity;
-      for (let i = 0; i < rt.tiles.length; i++) {
-        const k = rt.tiles[i];
+      const baseDps = rt.fly ? coverage.air : coverage.ground;
+      const extraDps = (rt.fly ? candidate?.air : candidate?.ground) ? candidate.dps : 0;
+      for (let i = 0; i < rt.roadIds.length; i++) {
+        const k = rt.roadIds[i];
         let t = rt.tileTime + (i < 2 && rt.dwell ? rt.dwell : 0);
-        if (!rt.fly && blockAt.has(k)) {
+        const covered = candidate?.roadCover[k];
+        const block = coverage.block[k] + (candidate?.roadId === k ? candidate.block : 0);
+        if (!rt.fly && block > 0) {
           // a blocker right behind another one mostly holds what slipped past; a separate line holds again
           const fresh = i - lastBlock >= p.spread;
-          t += p.hold * blockAt.get(k) * (fresh ? 1 : p.secondHold) * (1 + p.healHold * Math.min(2, healCover.get(k) || 0));
+          const heal = coverage.heal[k] + (covered && candidate.heal ? 1 : 0);
+          t += p.hold * block * (fresh ? 1 : p.secondHold) * (1 + p.healHold * Math.min(2, heal));
           lastBlock = i;
         }
-        const c = cover.get(k);
-        if (c) exp += t * (rt.fly ? c.a : c.g);
+        exp += t * (baseDps[k] + (covered ? extraDps : 0));
       }
       total += rt.n * (1 - Math.exp(-exp / (p.kill * rt.hp)));
     }
@@ -1742,10 +1792,34 @@ class Layout {
 function unitOf(rec, key, r, c, dir = 'RIGHT', model = null) {
   const block = isBlocker(rec) ? Math.max(1, rec.stats?.blockCnt ?? 1) : 0;
   const atkMul = airflowAtkMul(model, key, dir);
+  const cover = new Set(rangeTiles(rec, r, c, dir));
+  const roadIds = model && geometryOf(model).ids;
+  const roadCover = new Uint8Array(roadIds?.size || 0);
+  for (const tile of cover) {
+    const id = roadIds?.get(tile);
+    if (id !== undefined) roadCover[id] = 1;
+  }
   return {
     rec, key, dir, dps: effDps(model, rec) * atkMul, atkMul, air: hitsFly(rec), ground: rec.attackKind !== 'heal' && !isHealer(rec),
-    block, heal: isHealer(rec), cover: new Set(rangeTiles(rec, r, c, dir)),
+    block, heal: isHealer(rec), cover, roadCover, roadId: model?.ground?.has(key) ? roadIds.get(key) : undefined,
   };
+}
+
+// A round's route/armour/airflow model owns these placements. Record identity keeps
+// custom operators and skill-specific ranges separate even when their chess id matches.
+function placementsAt(model, rec, key, r, c, tiles) {
+  if (tiles?.has(key)) return tiles.get(key);
+  const options = [];
+  const seen = new Set();
+  for (const dir of PLAN_DIRS) {
+    const u = unitOf(rec, key, r, c, dir, model);
+    const signature = `${u.atkMul}|${[...u.cover].sort().join(' ')}`;
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    options.push(u);
+  }
+  tiles?.set(key, options);
+  return options;
 }
 
 /** A layout plan: Map uid → tile key, plus `dirs`: Map uid → direction (UP|RIGHT|DOWN|LEFT). */
@@ -1793,6 +1867,14 @@ export function* planLayoutSteps(m, ps, pieces, params = LAYOUT_PARAMS, { occupi
   for (const p of order) {
     const r0 = rec(p);
     if (!r0) continue;
+    // A caller's recOf override can edit even a nested range offset between calls.
+    // Only immutable game records share their facing options across planners.
+    let tiles = null;
+    if (!recOf && Object.isFrozen(r0) && Object.isFrozen(r0.rangeGrid) && Object.isFrozen(r0.stats)) {
+      const records = layout.geometry.placements;
+      tiles = records.get(r0);
+      if (!tiles) records.set(r0, tiles = new Map());
+    }
     let best = null;
     let bestV = -Infinity;
     // a "只能部署在召唤者攻击范围内" summon (伺夜's 狼群, 缪尔赛思's 流形): only the tiles of its owner's range
@@ -1820,25 +1902,21 @@ export function* planLayoutSteps(m, ps, pieces, params = LAYOUT_PARAMS, { occupi
     let bestHealing = -Infinity;
     let bestNoise = -Infinity;
     const healed = new Set(layout.units.filter((u) => u.heal).flatMap((u) => [...u.cover]));
+    const coverage = layout.coverage();
     for (const [r, c] of legalTiles(map, cls)) {
       const k = tileKey(r, c);
       if (taken.has(k) || (within && !within.has(k)) || (without && without.has(k))) continue;
       const noise = m.rngBots() * 1e-6;
       const safety = !needsSupport ? 0 : !model.ground.has(k) ? 2 : supportedContact(model, layout.units, k) ? 1 : 0;
-      const seen = new Set();
-      for (const dir of PLAN_DIRS) {
-        const u = unitOf(r0, k, r, c, dir, model);
-        // (the same covered tiles under a different airflow ATK factor are a different candidate)
-        const sig = `${u.atkMul}|${[...u.cover].sort().join(' ')}`;
-        if (seen.has(sig)) continue;
-        seen.add(sig);
+      for (const u of placementsAt(model, r0, k, r, c, tiles)) {
+        const dir = u.dir;
         layout.units.push(u);
-        const value = layout.value();
+        const value = layout.value(coverage, u);
         const v = value + noise + planPlacementWeight(m, ps, p.id, r, c, dir);
         layout.units.pop();
         if (v > bestV) { bestV = v; best = [k, r, c, dir]; }
         // [ASSUMED] On boss ties cover damage not already covered by a previously placed medic (#315).
-        const healing = !m.wave ? layout.units.reduce((sum, ally) => sum
+        const healing = safety > 0 && !m.wave ? layout.units.reduce((sum, ally) => sum
           + (u.cover.has(ally.key) && !healed.has(ally.key) ? ally.dps : 0), 0) : 0;
         const safeV = m.wave ? v : value;
         if (safety > 0 && (safety > bestSafety || (safety === bestSafety && (safeV > bestSafeV
@@ -2143,6 +2221,7 @@ export function* createRehearsalSteps(m, ps, chosen, plans, { delegate = false, 
   // builds each candidate Battle in this generator step, at the point 0.3.0 built it.
   const remote = delegate || pooled || !!m.rehearsalPool;
   for (const plan of cands) {
+    if (m._botReadyGrace) return null;
     try {
       const opts = boss ? bossCandidateOpts(m, ps, byUid, plan) : candidateOpts(m, ps, byUid, plan);
       if (!opts) break;
@@ -2156,6 +2235,7 @@ export function* createRehearsalSteps(m, ps, chosen, plans, { delegate = false, 
     }
     yield;
   }
+  if (m._botReadyGrace) return null;
   if (limits) cands.length = inputs.length;
   if (delegate && typeof m.delegateRehearsal === 'function') {
     const job = m.delegateRehearsal({ ps, chosen, plans: cands, inputs, cap, limits });
@@ -3115,6 +3195,18 @@ export function* arrangeSteps(m, ps, { final = false, defer = false, delegate = 
     else tryDo(() => ps.sell(p.uid));
   }
   yield;
+  // Once every human in a grouped room is ready, put the best immediately playable layout on
+  // the field. New speculative battles would compete with teammates still shopping or deploying.
+  if (final && m._botReadyGrace) {
+    const base = yield* planLayoutSteps(m, ps, chosen);
+    const positional = yield* positionPlanSteps(m, ps, chosen, base, ctx);
+    yield* applyPlanSteps(m, ps, chosen, positional || base);
+    return null;
+  }
+  // [ASSUMED] Share the search budget when at least eight seats are AI-controlled.
+  // Explicit search settings and separately selected strategies own their own limits.
+  const crowded = final && m.autoRehearsalBudget && m.botFor(ps).id === 'legacy'
+    && m.order.filter(p => p.alive && p.botControlled).length >= 8;
   let plans = [];
   // A boss round has no `m.wave`. The already-planned boss group is rehearsed the same way, on its own seed.
   if (final && (m.wave || bossWaveOf(m, ps)) && m.botRehearsal > 0) {
@@ -3235,8 +3327,16 @@ export function* arrangeSteps(m, ps, { final = false, defer = false, delegate = 
       more += fresh.length;
     }
   }
-  if ((defer || adaptive) && plans.length > 1) {
-    const limits = adaptive ? { stage: 3, tickBudget: 6 * (!m.wave && bossWaveOf(m, ps) ? faRehearsalTicks(m) : rehearsalCap(m.wave?.timeLimit)) } : null;
+  if ((defer || adaptive || crowded) && plans.length > 1) {
+    let limits = null;
+    if (adaptive) limits = { stage: 3, tickBudget: 6 * (boss ? faRehearsalTicks(m) : rehearsalCap(m.wave?.timeLimit)) };
+    else if (crowded) {
+      // A normal wave must actually clear with zero counted leaks before the early stop.
+      // Leaking lineups keep searching. 险境模拟 (NORMAL) also compares layer gains for the
+      // Hidden Core. Harder modes prioritize the main clear once this wave is held.
+      limits = boss ? { bossScreen: { ticks: Math.floor(faRehearsalTicks(m) / 2), finalists: 2 } }
+        : { stage: 2, tickBudget: 0, compareLayerGains: m.difficulty === 'NORMAL' };
+    }
     const job = yield* createRehearsalSteps(m, ps, rehChosen, plans,
       { delegate, pooled, limits, candidateLimit: (adaptive ? 8 : m.botRehearsal) + extra + more, maxCandidates: Math.min(REHEARSAL_MAX_CANDIDATES, 8 + more) });
     if (!defer && job) job.run();
@@ -3583,8 +3683,8 @@ function leaderShareOf(m, ps) {
 const TIDE_SKILL = 'skchr_skadi2_3';
 /** The sim's order (units.js _recalc): a blower's percentage on the holder's own ATK, then the 最终加算 it marked, then 练度. */
 export const fedAtk = (atk, marked, cultivate, airflow) => (atk * airflow + marked) * cultivate;
-function feedDps(plan, chess, dm, { recs, unit, share, armor, T }) {
-  const { markedBy, down } = devourMarks(planView(plan, chess), dm);
+function feedDps(plan, view, chess, dm, { recs, unit, share, armor, T }) {
+  const { markedBy, down } = devourMarks(view, dm);
   const dps = (rec, atk) => { let v = 0; for (const a of armor) v += a.w * dpsVs(rec, a.def, a.res, atk); return v; };
   const up = (p, rec) => (down.has(p.uid) ? Math.max(0, 1 - numOr(rec.stats?.respawnTime) / T) : 1);
   const atkOf = (p, u) => {
@@ -3700,41 +3800,59 @@ export function* positionPlanSteps(m, ps, chosen, base, ctx, { devourOnly = fals
   };
   // §37.77 a feeding candidate (devourFeedSteps): leader damage alone, no layout floor: the boss rehearsal judges it
   const feedCtx = feed ? { recs, unit, share: leaderShareOf(m, ps), armor: model.armor, T: faFightSeconds(m) } : null;
-  const score = feed ? (plan) => feedDps(plan, chess, dm, feedCtx)
-    : devourOnly ? (plan) => devourValue(planView(plan, chess), dm, W('egirShip'))
-      : (plan) => positionValue(m, ps, planView(plan, chess), W, final, dm);
-  if (rate) return score(base);
-  const floor = feed ? -Infinity : (() => { const v = layoutValue(base); return v - POSITION_TOLERANCE * Math.abs(v); })();
-  let cur = new LayoutPlan(base);
+  const cur = new LayoutPlan(base);
   for (const [u, d] of base.dirs) cur.dirs.set(u, d);
-  let curT = score(cur);
+  const view = planView(cur, chess);
+  const score = feed ? () => feedDps(cur, view, chess, dm, feedCtx)
+    : devourOnly ? () => devourValue(view, dm, W('egirShip'))
+      : () => positionValue(m, ps, view, W, final, dm);
+  if (rate) return score();
+  const floor = feed ? -Infinity : (() => { const v = layoutValue(base); return v - POSITION_TOLERANCE * Math.abs(v); })();
+  let curT = score();
   const t0 = curT;
-  const tryPlan = (plan, best) => {
-    const T = score(plan);
-    if (T <= curT + 0.5 || (best && T < best.T)) return best;
-    const L = layoutValue(plan);
-    if (L < floor || (best && T === best.T && L <= best.L)) return best;
-    return { plan, T, L };
-  };
-  // move `uid` to `key` facing `dir`; the occupant (if any) takes the vacated tile when it may stand there
-  const moved = (plan, uid, key, dir) => {
-    const from = plan.get(uid);
-    const occ = [...plan.entries()].find(([u, k]) => k === key && u !== uid)?.[0];
-    if (occ != null && !legal.get(occ)?.has(from)) return null;
-    const next = new LayoutPlan(plan);
-    for (const [u, d] of plan.dirs) next.dirs.set(u, d);
-    next.set(uid, key); next.dirs.set(uid, dir);
-    if (occ != null) next.set(occ, from);
-    return next;
+  const occupant = new Map([...cur].map(([uid, key]) => [key, uid]));
+  // All moves are on the planner's private copy. Apply the swap, score it, and undo it
+  // before yielding; only the winning move survives the pass.
+  const move = (uid, key, dir, other) => {
+    const from = cur.get(uid);
+    if (from !== key) {
+      if (other == null) {
+        occupant.delete(from); view.at.delete(from);
+      } else {
+        cur.set(other, from); view.keyOf.set(other, from);
+        occupant.set(from, other); view.at.set(from, view.byUid.get(other));
+      }
+      cur.set(uid, key); view.keyOf.set(uid, key);
+      occupant.set(key, uid); view.at.set(key, view.byUid.get(uid));
+    }
+    cur.dirs.set(uid, dir); view.dirOf.set(uid, dir);
   };
   for (let iter = 0; iter < 4; iter++) {
     let best = null;
+    const visited = new Map();
+    const tryMove = (uid, key, dir) => {
+      const from = cur.get(uid), oldDir = planDir(cur, uid);
+      if (key === from && dir === oldDir) return;
+      let seen = visited.get(uid);
+      if (!seen) visited.set(uid, seen = new Set());
+      const signature = key + dir;
+      if (seen.has(signature)) return;
+      seen.add(signature);
+      const other = key === from ? null : occupant.get(key);
+      if (other != null && !legal.get(other)?.has(from)) return;
+      const hadDir = cur.dirs.has(uid);
+      move(uid, key, dir, other);
+      const T = score();
+      if (T > curT + 0.5 && (!best || T >= best.T)) {
+        const L = layoutValue(cur);
+        if (L >= floor && (!best || T > best.T || L > best.L)) best = { uid, key, dir, other, T, L };
+      }
+      move(uid, from, oldDir, other);
+      if (!hadDir) cur.dirs.delete(uid);
+    };
     for (const uid of traitUids) {
       for (const key of legal.get(uid)) {
-        for (const dir of PLAN_DIRS) {
-          const next = moved(cur, uid, key, dir);
-          if (next) best = tryPlan(next, best);
-        }
+        for (const dir of PLAN_DIRS) tryMove(uid, key, dir);
       }
       // a partner onto the tiles this piece's traits look at (front, behind, its row)
       const key = cur.get(uid), dir = planDir(cur, uid);
@@ -3746,13 +3864,14 @@ export function* positionPlanSteps(m, ps, chosen, base, ctx, { devourOnly = fals
         if (q.uid === uid) continue;
         for (const spot of spots) {
           if (!legal.get(q.uid)?.has(spot) || cur.get(q.uid) === spot) continue;
-          for (const qd of PLAN_DIRS) { const next = moved(cur, q.uid, spot, qd); if (next) best = tryPlan(next, best); }
+          for (const qd of PLAN_DIRS) tryMove(q.uid, spot, qd);
         }
       }
       yield;
     }
     if (!best) break;
-    cur = best.plan; curT = best.T;
+    move(best.uid, best.key, best.dir, best.other);
+    curT = best.T;
   }
   return curT > t0 + 0.5 ? cur : null;
 }
@@ -4831,6 +4950,14 @@ export function botUseCommand(m, ps, battleMarks = false) {
   const mark = ['skill_mark_char_inst_tag', 'skill_mark_pos_grow_use_cnt', 'skill_add_pos_effect_enemy',
     'skill_mark_shop_equip_tag', 'skill_layer_limit_grow_round', 'skill_garr_event_extra_exec'].some(k => keys.has(k));
   if (mark !== battleMarks) return false;
+  // 渡桥's one-off refresh pays for itself by recruiting from the deployed board. Without an
+  // eligible copy the command still costs three and produces an ordinary shop. The draw uses
+  // the base operator's stock (this seat's pool or private DIY stock) and the current tier cap.
+  if (m.poolGroups?.length > 1 && keys.has('skill_refresh_shop_board_char') && ![...ps.board.values()].some(piece => {
+    if (piece.kind !== 'chess') return false;
+    const base = ps.gd.baseIdOf(piece.id);
+    return ps.gd.tierOf(base) <= ps.shop.level && ps.poolOf(base).left(base) > 0;
+  })) return false;
   // [ASSUMED] Avoid irreversible health/sale commands and paying for shop equipment the bot cannot buy this prep.
   if (keys.has('skill_drop_hp_to_low_gain_coin') || keys.has('skill_sell_char_bond_layer')) return false;
   if (keys.has('skill_next_equip_buy_discount') && ps.funds < view.currentCost + 1) return false;

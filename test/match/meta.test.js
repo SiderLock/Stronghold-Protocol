@@ -158,6 +158,11 @@ test('ctx helpers: funds, layers (requireActive), grants (pool-aware), effects w
   assert.ok(ctx.removeEffect('x1'));
   assert.equal(ctx.teammates().length, 1);
   assert.equal(ctx.teammates()[0].playerId, 'p_1');
+  const [mate] = ctx.teammates('bands');
+  assert.deepEqual(Object.keys(mate).sort(), ['bandId', 'commandEffectId', 'playerId']);
+  assert.equal(mate.playerId, 'p_1');
+  assert.equal(mate.bandId(), ctx.teammates()[0].bandId());
+  assert.equal(mate.commandEffectId, ctx.teammates()[0].commandEffectId);
   ctx.teammates()[0].addFunds(2);
   // a throwing handler never breaks the intent
   const errs = m.dispatcher.errors;

@@ -8,6 +8,119 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RehearsalRun, FA_LEAK_SECONDS, rehearsalLeaks } from '../../server/sim/rehearsal.js';
 
+function screenLeaders(layouts, runInSlices = false) {
+  const ticks = layouts.map(() => 0), builds = layouts.map(() => 0), errors = [];
+  const candidates = layouts.map((layout, index) => () => {
+    builds[index]++;
+    if (layout.failBuild) throw new Error('build');
+    const pp = { killed: 0, bossDamage: 0, leaked: Array.from({ length: layout.leaks || 0 }, () => ({})) };
+    return {
+      kind: layout.kind || 'boss', finished: false, _perPlayer: { p: pp },
+      step() {
+        const tick = ++ticks[index];
+        if (layout.failAt === tick) throw new Error('step');
+        pp.bossDamage = tick <= 4 ? layout.prefix : layout.final;
+        this.finished = tick === layout.endAt;
+      },
+      forceEnd() { this.finished = true; },
+      result() { return { perPlayer: { p: pp }, errors: layout.errors || 0 }; },
+    };
+  });
+  const run = new RehearsalRun(candidates, 'p', 12, {
+    bossScreen: { ticks: 4, finalists: 2 }, onError: (e, index) => errors.push([e.message, index]),
+  });
+  let journalTicks = 0;
+  while (!run.run(runInSlices ? () => true : null, { note(n) { journalTicks += n; } })) {
+    assert.ok(run.screen.best.length <= 2, 'at most two paused contenders in addition to the active battle');
+  }
+  assert.equal(run.index, layouts.length);
+  assert.deepEqual(builds, layouts.map(() => 1), 'each original candidate is built exactly once');
+  assert.equal(run.totalTicks, journalTicks);
+  assert.equal(run.screen.best.length, 0);
+  assert.equal(run.current, null);
+  return { ticks, errors, index: run.score.index, completed: run.completed, totalTicks: run.totalTicks };
+}
+
+test('leader prefixes rank net damage, keep the original formation, and resume the same battles across slices', () => {
+  const layouts = [
+    { prefix: 2, final: 500 }, { prefix: 50, final: 100 }, { prefix: 40, final: 90 },
+    { prefix: 30, final: 60 }, { prefix: 65, final: 150, leaks: 75, kind: 'hidden' },
+  ];
+  const result = screenLeaders(layouts);
+  assert.deepEqual(result, screenLeaders(layouts, true));
+  assert.equal(result.index, 0, 'the original formation gets to show its late damage');
+  assert.deepEqual(result.ticks, [12, 12, 12, 4, 4]);
+  assert.equal(result.totalTicks, 44);
+});
+
+test('uninformative leader prefixes and cutoff ties get full fights, final ties keep original indices', () => {
+  const layouts = [
+    { prefix: 5, final: 5 }, { prefix: 10, final: 60 }, { prefix: 10, final: 60 },
+    { prefix: 20, final: 50 }, { prefix: 10, final: 60 }, { prefix: 0, final: 60 },
+  ];
+  const result = screenLeaders(layouts, true);
+  assert.equal(result.index, 1);
+  assert.deepEqual(result.ticks, [12, 12, 12, 12, 12, 12]);
+  const late = screenLeaders([0, 1, 2, 3].map(i => ({ prefix: 0, final: i })));
+  assert.equal(late.index, 3);
+  assert.deepEqual(late.ticks, [12, 12, 12, 12]);
+});
+
+test('a screened run always establishes a valid fallback before pruning, and the fallback still ranks by prefix', () => {
+  const failures = [
+    { prefix: 3, failAt: 6 }, { prefix: 100, final: 500, errors: 1 }, { prefix: 90, failAt: 7 },
+    { prefix: 1, final: 75 }, { prefix: 10, final: 10 }, { prefix: 20, final: 15 }, { prefix: 5, final: 2 },
+  ];
+  const result = screenLeaders(failures, true);
+  assert.equal(result.index, 3, 'the strongest completed fallback survives when misleading leaders fail');
+  assert.deepEqual(result.ticks, [6, 12, 7, 12, 12, 12, 4]);
+  assert.deepEqual(result, screenLeaders(failures));
+  const strongDefault = screenLeaders([50, 40, 30, 20].map(n => ({ prefix: n, final: 2 * n })), true);
+  assert.deepEqual(strongDefault.ticks, [12, 12, 4, 4], 'a protected top-two prefix does not open an extra slot');
+});
+
+test('near-tied terminal boss results use original order even when their prefixes rank in reverse', () => {
+  // 0 beats 1 by leak count within tolerance; 2 beats 0 by more than the tolerance.
+  // Comparing 0, 2, 1 instead would let 1 displace 2 on leaks.
+  const layouts = [0, 1, 2].map(i => ({
+    prefix: 10 + i,
+    final: (100 + i * 0.75e-6) / (1 - i / FA_LEAK_SECONDS),
+    leaks: i,
+  }));
+  const result = screenLeaders(layouts, true);
+  assert.deepEqual(result.ticks, [12, 12, 12]);
+  assert.equal(result.index, 2);
+  assert.deepEqual(result, screenLeaders(layouts));
+});
+
+test('leader screening scores early finishes and isolates build, resumed-step, and errored final results', () => {
+  const layouts = [
+    { prefix: 10, final: 10, endAt: 3 }, { prefix: 50, final: 100, failAt: 7 }, { failBuild: true },
+    { prefix: 20, final: 90, errors: 1 }, { prefix: 0, final: 19, endAt: 9 },
+    { prefix: 5, final: 25, kind: 'normal' },
+  ];
+  const result = screenLeaders(layouts);
+  assert.deepEqual(result, screenLeaders(layouts, true));
+  assert.equal(result.index, 5);
+  assert.equal(result.completed, 2);
+  assert.deepEqual(result.ticks, [3, 7, 0, 12, 9, 12]);
+  assert.deepEqual(result.errors, [['build', 2], ['step', 1]]);
+  const short = screenLeaders([{ prefix: 1, final: 2 }, { prefix: 10, final: 100, errors: 1 }]);
+  assert.equal(short.index, 0, 'a batch already within the limit also skips an errored final result');
+  assert.deepEqual(short.ticks, [12, 12]);
+});
+
+test('invalid leader screen sizes and combinations with adaptive limits are refused', () => {
+  for (const bossScreen of [{}, { ticks: 12, finalists: 2 }, { ticks: 0, finalists: 2 },
+    { ticks: 2.5, finalists: 2 }, { ticks: 4, finalists: 0 }, { ticks: 4, finalists: 4 }]) {
+    assert.throws(() => new RehearsalRun([], 'p', 12, { bossScreen }), RangeError);
+  }
+  const bossScreen = { ticks: 4, finalists: 2 };
+  for (const extra of [{ stage: 1 }, { tickBudget: 40 }]) {
+    assert.throws(() => new RehearsalRun([], 'p', 12, { bossScreen, ...extra }), RangeError);
+  }
+});
+
 test('early-stop checks use live leaks without building provisional reports, with result-only hosts supported', () => {
   let reports = 0;
   const live = { finished: false, _perPlayer: { p: { leaked: [null, { counted: false }, {}, { counted: true }] } },

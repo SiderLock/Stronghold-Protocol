@@ -9,6 +9,7 @@ import { RehearsalRun, rehearsalCap } from '../../server/sim/rehearsal.js';
 import { getData } from '../../server/data.js';
 import { makeMatch } from './harness.js';
 import { runHeadless } from '../../server/match/fields.js';
+import { SharedBossPool } from '../../server/match/finalAssault.js';
 import { createBattleFromSpec, resultDigest } from '../../server/sim/spec.js';
 import { RESULT_LIMITS } from '../../shared/protocol.js';
 
@@ -17,6 +18,24 @@ const spec = JSON.parse(readFileSync(new URL('../../public/dev/perf/hard-normal-
 const payload = { inputs: [{ ...spec, players: spec.players.map(p => ({ ...p, units: [] })) }, spec],
   content: 'full', playerId: spec.players[0].playerId, cap: rehearsalCap(spec.timeLimit) };
 const source = new DataSource(data, null);
+
+test('boss previews in a child rank sustained damage across the full fight', async () => {
+  const boss = JSON.parse(readFileSync(new URL('../../public/dev/perf/hard-boss-r14.json', import.meta.url))).spec;
+  const inputs = [0, 1, 3, 4].map(i => ({ ...boss, timeLimit: Infinity, sharedBoss: new SharedBossPool(boss.boss.poolMax),
+    players: [{ ...boss.players[0], units: [boss.players[0].units[i]] }, boss.players[1]] }));
+  const playerId = boss.players[0].playerId;
+  const cap = 7200;
+  const limits = { bossScreen: { ticks: cap / 2, finalists: 2 } };
+  const pool = createRehearsalPool({ data, workers: 1 });
+  try {
+    const task = pool.submit({ inputs, playerId, cap, content: 'full', limits });
+    const run = new RehearsalRun(inputs.map(opts => () => new Battle({ ...opts,
+      sharedBoss: new SharedBossPool(boss.boss.poolMax), data: source, recordEvents: false })), playerId, cap, limits);
+    run.run();
+    assert.equal(run.score.index, 1, 'the slower sustained attacker wins over the complete boss round');
+    assert.equal(await task.promise, run.score.index);
+  } finally { pool.close(); }
+});
 
 test('child previews pick exactly the synchronous winner, run concurrently and release resources', async () => {
   const pool = createRehearsalPool({ data, workers: 2 });
@@ -150,6 +169,84 @@ test('ending prep cancels its tasks and ignores an answer arriving afterward', a
     assert.equal(m._workerRehearsals.size, 0);
     assert.equal(ps.ready, false);
     assert.equal(JSON.stringify([...ps.board]), board);
+  } finally { m.dispose(); }
+});
+
+// Hold IPC replies until the test chooses them, including a reply that was already in transit at cancellation.
+function holdSeatPreviews(h) {
+  const requests = [], ends = [], starts = [], localRuns = [];
+  h.m.rehearsalPool = { submit({ playerId }) {
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const req = { playerId, promise, resolve, reject, cancelled: 0, cancel() { this.cancelled++; } };
+    requests.push(req);
+    return req;
+  } };
+  h.m.botFor = () => ({
+    *prepBegin(m, ps) {
+      starts.push(ps.playerId);
+      yield;
+      return { inputs: payload.inputs, plans: ['baseline', 'winner'], best: 'baseline', cap: 1,
+        run() { localRuns.push(ps.playerId); return true; } };
+    },
+    *prepEnd(m, ps, job) { ends.push([ps.playerId, job?.best ?? 'baseline']); yield; },
+  });
+  for (const ps of h.m.order) if (ps.botControlled) h.m.scheduleBotPrep(ps);
+  return { requests, starts, ends, localRuns };
+}
+
+test('handover and switching off autoplay cancel only their child previews and ignore late success and failure', async () => {
+  const h = makeMatch({ humans: 2, bots: 2 }).start().toPrep(), m = h.m;
+  try {
+    const { requests, ends, localRuns } = holdSeatPreviews(h);
+    m.setAutoplay(h.ps('p_1'), true);
+    h.sched.advance(1000);
+    const forSeat = id => requests.find(req => req.playerId === id);
+    assert.equal(requests.length, 3);
+    assert.deepEqual(m.acceptAiHandover('ai_0', 'visitor'), { ok: true });
+    m.setAutoplay(h.ps('p_1'), false);
+    assert.deepEqual([...m._workerRehearsals.keys()], ['ai_1']);
+    assert.deepEqual(['ai_0', 'p_1', 'ai_1'].map(id => forSeat(id).cancelled), [1, 1, 0]);
+    forSeat('ai_0').resolve(1);
+    forSeat('p_1').reject(new Error('cancelled preview'));
+    forSeat('ai_1').resolve(1);
+    await Promise.resolve(); h.sched.advance(0);
+    assert.deepEqual(ends, [['ai_1', 'winner']]);
+    assert.deepEqual(localRuns, []);
+    assert.ok(!h.ps('ai_0').ready && !h.ps('p_1').ready);
+    assert.ok(!h.logs.warn.some(line => line.includes('rehearsal fallback')));
+  } finally { m.dispose(); }
+});
+
+for (const unready of [false, true]) test(`Ready grace cancels outstanding child previews (${unready ? 'human un-readies' : 'baseline completes'})`, async () => {
+  const h = makeMatch({ humans: 1, bots: 5 }).start().toPrep(), m = h.m;
+  try {
+    const { requests, starts, ends, localRuns } = holdSeatPreviews(h);
+    h.sched.advance(1000);
+    const first = [...requests];
+    assert.equal(first.length, 5);
+    const human = h.ps('p_0');
+    if (human.personalChoice) m.handle('p_0', { t: 'g.choice', idx: 0, choiceId: human.personalChoice.id });
+    if (!human.tempEmpty) human.resolveTemp();
+    assert.ok(m.handle('p_0', { t: 'g.ready', ready: true }).ok);
+    assert.ok(first.every(req => req.cancelled === 1));
+    assert.equal(m._workerRehearsals.size, 0);
+    if (unready) assert.ok(m.handle('p_0', { t: 'g.ready', ready: false }).ok);
+    h.sched.advance(0);
+    for (const req of first) req.reject(new Error('cancelled preview'));
+    await Promise.resolve(); h.sched.advance(0);
+    if (unready) {
+      assert.equal(requests.length, 10);
+      assert.equal(m._workerRehearsals.size, 5, 'late rejections cannot drop the replacement jobs');
+      assert.equal(ends.length, 0);
+      for (const req of requests.slice(5)) req.resolve(1);
+      await Promise.resolve(); h.sched.advance(0);
+      assert.equal(m.phase, 'PREP', 'the un-ready human keeps the prep open');
+    } else assert.equal(requests.length, 5, 'the grace needs no more simulations');
+    assert.equal(starts.length, 5, 'no second procurement pass');
+    assert.equal(ends.length, 5);
+    assert.ok(ends.every(([, plan]) => plan === (unready ? 'winner' : 'baseline')));
+    assert.deepEqual(localRuns, []);
+    assert.ok(!h.logs.warn.some(line => line.includes('rehearsal fallback')));
   } finally { m.dispose(); }
 });
 

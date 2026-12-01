@@ -53,7 +53,7 @@
 
 import { num, talentBb, skillRec, up } from '../shared/tier1.js';
 import { bodyKeys } from '../../../body.js';
-import { aggregateMods } from '../../../buffs.js';
+import { buffStatFactor } from '../../../buffs.js';
 
 const S1 = 'skchr_chen2_1';
 const S2 = 'skchr_chen2_2';
@@ -143,8 +143,7 @@ export const slimeOf = (battle, src) => SLIME.get(battle)?.get(src) ?? null;
 
 /** The enemy's DEF multiplier from every buff but `key`'s ((1 + Σ defPct) × Π defMul): a FINAL_ADDITION is divided by it. */
 function defFactor(e, key) {
-  const { add, mul } = aggregateMods(e.buffs.filter((b) => b.key !== key));
-  return Math.max(0, 1 + (add.defPct ?? 0)) * (mul.defMul ?? 1);
+  return buffStatFactor(e.buffs, key, 'def');
 }
 
 function slimeState(battle) {

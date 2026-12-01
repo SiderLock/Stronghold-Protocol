@@ -3,7 +3,7 @@
 
 import { reserveTransfer } from '../../../attack.js';
 import { installInjuryAura } from '../shared/injury.js';
-import { aggregateMods } from '../../../buffs.js';
+import { buffStatFactor } from '../../../buffs.js';
 import { COLS } from '../../../constants.js';
 import { bardRegen } from '../../../professions.js';
 import { startCountdown } from '../../tokens.js';
@@ -29,10 +29,7 @@ function inspire(battle, target, val, src, stat = 'atk') {
   const key = stat === 'def' ? 'inspire:def' : 'inspire';
   const cur = target.findBuff(key);
   if (cur && cur.data && cur.data.src !== src.id && cur.data.val > val && cur.timeLeft > 0.1) return;
-  const { add, mul } = aggregateMods(target.buffs.filter((b) => b.key !== key));
-  const f = stat === 'def'
-    ? Math.max(0, 1 + (add.defPct ?? 0)) * (mul.defMul ?? 1)
-    : Math.max(0, 1 + (add.atkPct ?? 0)) * (mul.atkMul ?? 1);
+  const f = buffStatFactor(target.buffs, key, stat);
   const flat = f > 1e-6 ? val / f : val;
   battle.addBuff(target, { key, mods: stat === 'def' ? { defFlat: flat } : { atkFlat: flat }, duration: 0.75, refresh: 'replace', source: src, visible: true, data: { src: src.id, val } });
 }

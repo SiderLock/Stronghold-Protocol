@@ -5,10 +5,24 @@ import { createRng } from '../../server/sim/rng.js';
 import { Grid } from '../../server/sim/grid.js';
 import { mitigate } from '../../server/sim/attack.js';
 import { Unit } from '../../server/sim/units.js';
+import { aggregateMods, buffStatFactor, makeBuff } from '../../server/sim/buffs.js';
 import { getDefaultSource, hasGeneratedData } from '../../server/sim/simdata.js';
 import { makeBattle, flatStage, chessRec, enemyRec } from '../helpers/battleHarness.js';
 
 const approx = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} ≈ ${b}`);
+
+test('a flat stat adjustment uses the same stacked factor as the full aggregate without its own effect', () => {
+  const buffs = [
+    makeBuff({ key: 'a', stacks: 3, mods: { hpPct: -0.51, defMul: 1.13, atkMul: 0.93 } }),
+    makeBuff({ key: 'b', mods: { atkPct: -0.2, defPct: 0.25, hpMul: 1.5 } }),
+    makeBuff({ key: 'ignore', mods: { atkPct: 2, defMul: 0, hpMul: 0 } }),
+    makeBuff({ key: 'c', mods: { atkPct: '0.4', defPct: NaN, hpMul: Infinity, atkMul: 0.91 } }),
+  ];
+  const { add, mul } = aggregateMods(buffs.filter(b => b.key !== 'ignore'));
+  for (const stat of ['hp', 'atk', 'def']) {
+    assert.equal(buffStatFactor(buffs, 'ignore', stat), Math.max(0, 1 + (add[stat + 'Pct'] ?? 0)) * (mul[stat + 'Mul'] ?? 1));
+  }
+});
 
 test('rng is deterministic and in [0,1)', () => {
   const a = createRng(123), b = createRng(123), c = createRng(124);

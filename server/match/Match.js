@@ -359,12 +359,13 @@ export class Match {
     // Custom battle classes, test journals and virtual-time tools retain their existing execution path.
     this.rehearsalPool = !this.sched.virtual && opts.test !== true && !opts.requireCs && this.BattleClass === Battle
       && opts.rehearsalPool?.data === this.data ? opts.rehearsalPool : null;
-    this._workerRehearsals = new Set();
+    this._workerRehearsals = new Map(); // playerId → cancel this seat's current child-process preview
     this.battleContent = opts.battleContent || 'full';
     this.timerScale = Number.isFinite(opts.timerScale) && opts.timerScale >= 0 ? opts.timerScale : 1;
     this.gameSpeed = Number.isFinite(opts.combatSpeed) && opts.combatSpeed > 0 ? Math.min(opts.combatSpeed, 200) : GAME_SPEED;
     /** layouts a bot rehearses per prep with the real simulation (bot.js; 0 = heuristic placement only) */
-    this.botRehearsal = Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
+    this.autoRehearsalBudget = !(Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0);
+    this.botRehearsal = this.autoRehearsalBudget ? BOT_REHEARSAL_DEFAULT : Math.min(opts.botRehearsal, 8);
     this.bot = getBotStrategy(opts.botStrategy ?? env('SP_BOT_STRATEGY'));
     /** per-seat overrides of this.bot (seat → strategy; empty by default — botFor) */
     this.seatBots = getBotStrategySeats(opts.botStrategySeats ?? env('SP_BOT_STRATEGY_SEATS'));

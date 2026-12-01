@@ -8,6 +8,20 @@ import { absoluteRangeKeys, canTargetEnemy, extendedGrid, enemyStealthed } from 
 import { bodyKeys, bodyInKeys, bodyInRadius, bodyInRange } from '../body.js';
 import { roundHalfEven } from '../detmath.js';
 
+// Keep the occupied bucket arrays across ticks: overwrite their entries in spawn order, then drop stale tails.
+// Emptying and re-growing all arrays every frame churns their backing storage, even for enemies standing still.
+function finishBuckets(buckets, used, counts) {
+  let occupied = 0;
+  for (const key of used) {
+    const count = counts[key];
+    const bucket = buckets[key];
+    if (bucket.length !== count) bucket.length = count;
+    if (count) used[occupied++] = key;
+    counts[key] = 0;
+  }
+  used.length = occupied;
+}
+
 export class BattleQueries {
   /**
    * The per-tick tile buckets of the living enemies. Range buckets (`_eb`, body.js colliderKeys): a regular enemy on every
@@ -18,43 +32,57 @@ export class BattleQueries {
    */
   _buildEnemyIndex() {
     const eb = this._eb, et = this._et, ebUsed = this._ebUsed, etUsed = this._etUsed;
-    for (const k of ebUsed) eb[k].length = 0;
-    ebUsed.length = 0;
-    for (const k of etUsed) et[k].length = 0;
-    etUsed.length = 0;
+    const ebCounts = this._ebCounts, etCounts = this._etCounts;
     const rho = ENEMY_COLLIDER_RADIUS, rho2 = rho * rho;
-    for (const e of this.enemies) {
-      if (!e.alive || e.hidden) continue;
-      if (e.hitArea) {
-        const keys = bodyKeys(e);
-        e._ebMulti = keys.length > 1;
-        for (const k of keys) {
-          if (!eb[k].length) ebUsed.push(k);
-          eb[k].push(e);
+    try {
+      for (const e of this.enemies) {
+        if (!e.alive || e.hidden) continue;
+        if (e.hitArea) {
+          const keys = bodyKeys(e);
+          e._ebMulti = keys.length > 1;
+          for (const k of keys) {
+            if (!eb[k].length) ebUsed.push(k);
+            eb[k][ebCounts[k]++] = e;
+            if (!et[k].length) etUsed.push(k);
+            et[k][etCounts[k]++] = e;
+          }
+          continue;
+        }
+        // every tick for every enemy: colliderKeys / bodyKeys inlined without their arrays (the same tiles, same order)
+        const x = e.x, y = e.y;
+        const tr = roundHalfEven(y), tc = roundHalfEven(x);
+        if (tr >= 0 && tr < ROWS && tc >= 0 && tc < COLS) {
+          const k = tr * COLS + tc;
           if (!et[k].length) etUsed.push(k);
-          et[k].push(e);
+          et[k][etCounts[k]++] = e;
+          // Away from an edge the range collider fits entirely on the same tile. Near edges/corners retain the
+          // open-circle test below (including its rounding tolerance).
+          if (Math.abs(x - tc) < 0.5 - rho && Math.abs(y - tr) < 0.5 - rho) {
+            if (!eb[k].length) ebUsed.push(k);
+            eb[k][ebCounts[k]++] = e;
+            e._ebMulti = false;
+            continue;
+          }
         }
-        continue;
-      }
-      // every tick for every enemy: colliderKeys / bodyKeys inlined without their arrays (the same tiles, same order)
-      const x = e.x, y = e.y;
-      const tr = roundHalfEven(y), tc = roundHalfEven(x);
-      if (tr >= 0 && tr < ROWS && tc >= 0 && tc < COLS) { const k = tr * COLS + tc; if (!et[k].length) etUsed.push(k); et[k].push(e); }
-      const r0 = Math.max(0, Math.floor(y - rho + 0.5 + 1e-9)), r1 = Math.min(ROWS - 1, Math.ceil(y + rho - 0.5 - 1e-9));
-      const c0 = Math.max(0, Math.floor(x - rho + 0.5 + 1e-9)), c1 = Math.min(COLS - 1, Math.ceil(x + rho - 0.5 - 1e-9));
-      let n = 0;
-      for (let r = r0; r <= r1; r++) {
-        const dy = y < r - 0.5 ? r - 0.5 - y : y > r + 0.5 ? y - r - 0.5 : 0;
-        for (let c = c0; c <= c1; c++) {
-          const dx = x < c - 0.5 ? c - 0.5 - x : x > c + 0.5 ? x - c - 0.5 : 0;
-          if (dx > 0 && dy > 0 && dx * dx + dy * dy >= rho2) continue;
-          const k = r * COLS + c;
-          if (!eb[k].length) ebUsed.push(k);
-          eb[k].push(e);
-          n++;
+        const r0 = Math.max(0, Math.floor(y - rho + 0.5 + 1e-9)), r1 = Math.min(ROWS - 1, Math.ceil(y + rho - 0.5 - 1e-9));
+        const c0 = Math.max(0, Math.floor(x - rho + 0.5 + 1e-9)), c1 = Math.min(COLS - 1, Math.ceil(x + rho - 0.5 - 1e-9));
+        let n = 0;
+        for (let r = r0; r <= r1; r++) {
+          const dy = y < r - 0.5 ? r - 0.5 - y : y > r + 0.5 ? y - r - 0.5 : 0;
+          for (let c = c0; c <= c1; c++) {
+            const dx = x < c - 0.5 ? c - 0.5 - x : x > c + 0.5 ? x - c - 0.5 : 0;
+            if (dx > 0 && dy > 0 && dx * dx + dy * dy >= rho2) continue;
+            const k = r * COLS + c;
+            if (!eb[k].length) ebUsed.push(k);
+            eb[k][ebCounts[k]++] = e;
+            n++;
+          }
         }
+        e._ebMulti = n > 1;
       }
-      e._ebMulti = n > 1;
+    } finally {
+      finishBuckets(eb, ebUsed, ebCounts);
+      finishBuckets(et, etUsed, etCounts);
     }
   }
 
