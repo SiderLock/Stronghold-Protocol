@@ -1,7 +1,7 @@
 // server/sim/content/kits/shared/version.js — helpers shared by the 第一期 charId kits (ops/ver-*.js, DESIGN §35.22.9).
 
 import { CHAIN_RADIUS, COLS } from '../../../constants.js';
-import { aggregateMods } from '../../../buffs.js';
+import { buffStatFactor } from '../../../buffs.js';
 import { offsetTile } from '../../../dir.js';
 import { num, skillRec, traitBb, up } from './tier1.js';
 
@@ -116,10 +116,7 @@ export function inspireStat(battle, target, val, src, stat = 'atk') {
   const key = stat === 'atk' ? 'inspire' : `inspire:${stat}`;
   const cur = target.findBuff(key);
   if (cur && cur.data && cur.data.src !== src.id && cur.data.val > val && cur.timeLeft > 0.1) return;
-  const { add, mul } = aggregateMods(target.buffs.filter((b) => b.key !== key));
-  const f = stat === 'def' ? Math.max(0, 1 + (add.defPct ?? 0)) * (mul.defMul ?? 1)
-    : stat === 'hp' ? Math.max(0, 1 + (add.hpPct ?? 0)) * (mul.hpMul ?? 1)
-      : Math.max(0, 1 + (add.atkPct ?? 0)) * (mul.atkMul ?? 1);
+  const f = buffStatFactor(target.buffs, key, stat);
   const flat = f > 1e-6 ? val / f : val;
   const mods = stat === 'def' ? { defFlat: flat } : stat === 'hp' ? { hpFlat: flat } : { atkFlat: flat };
   battle.addBuff(target, { key, mods, duration: 0.75, refresh: 'replace', source: src, visible: true, data: { src: src.id, val } });

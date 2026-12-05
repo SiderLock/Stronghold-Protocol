@@ -214,6 +214,9 @@ test('bot: the planner turns a ranged unit toward the enemy path (and keeps RIGH
   assert.ok(rangeTiles(line, 11, 6, 'DOWN').includes('10,6') && !rangeTiles(line, 11, 6, 'RIGHT').includes('10,6'));
   const sym = planLayout(m, ps, [{ uid: 2, kind: 'chess', id: 't_dot' }], LAYOUT_PARAMS, { recOf: (p) => recs[p.uid] });
   assert.equal(sym.dirs.get(2), 'RIGHT', 'a symmetric range keeps RIGHT');
+  dot.rangeGrid = line.rangeGrid;
+  const changed = planLayout(m, ps, [{ uid: 2, kind: 'chess', id: 't_dot' }], LAYOUT_PARAMS, { recOf: () => dot });
+  assert.equal(changed.dirs.get(2), 'DOWN', 'a mutable custom record uses its new range on the same field');
   ps.invalidateDeployMap();
   m._botPath = null;
   m.dispose();

@@ -100,8 +100,19 @@ export class BattleStatus {
         if (!u.alive || u.removed) continue;
         if (u.buffs.length) {
           const src = u.buffs;
+          // Permanent modifiers have no tick work. Walk the simple timers in place until the first callback or
+          // expiry could change the list, then snapshot the remainder before any mutation.
+          let first = 0;
+          for (; first < src.length; first++) {
+            const b = src[first];
+            if (b.onTick) break;
+            if (b.timeLeft === Infinity) continue;
+            const left = b.timeLeft - dt;
+            if (left <= 1e-9) break;
+            b.timeLeft = left;
+          }
           let m = 0;
-          for (let j = 0; j < src.length; j++) arr[m++] = src[j];
+          for (let j = first; j < src.length; j++) arr[m++] = src[j];
           arr.length = m;
           for (let k = 0; k < arr.length; k++) {
             const b = arr[k];

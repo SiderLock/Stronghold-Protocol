@@ -1,12 +1,12 @@
 # 本 fork 的便携发布包
 
+`v0.4.2-20p.1` 是上游 0.4.2 的二十人正式版，接入第三期下半和六版本独立测试台。发布附件包括四平台便携包和 `SHA256SUMS.txt`，源码标签、包内 `RELEASE.json` 和附件使用同一个提交。版本变化与验证范围见 [v0.4.2-20p.1 发行说明](releases/v0.4.2-20p.1.md)。
+
 `v0.4.1-20p.2` 已发布上游 0.4.1（第 92–94 轮）的便携包（[Release](https://github.com/SiderLock/Stronghold-Protocol/releases/tag/v0.4.1-20p.2)），采用下述完整包范围。`v0.4.1-20p.1` 是同一轮的预发布，只提供源码与更新说明；本版让源码下载、包内 `RELEASE.json` 与便携包对应同一个提交。
 
 `v0.4.0-20p.3` 是第 84 轮的正式包（上游 0.4.0 与 `dev` 第 84 轮的合并，应用内版本 `0.4.0`）。
 
 此前的 [`v0.3.3-20p.1` 已正式发布](https://github.com/SiderLock/Stronghold-Protocol/releases/tag/v0.3.3-20p.1)；[`v0.3.3-20p.2`](https://github.com/SiderLock/Stronghold-Protocol/releases/tag/v0.3.3-20p.2) 只提供覆盖该版四平台便携包的增量更新，不重新发布完整包，步骤见[该版更新说明](releases/v0.3.3-20p.2.md)。[`v0.3.4-20p.1`](releases/v0.3.4-20p.1.md) 至 [`v0.3.4-20p.3`](https://github.com/SiderLock/Stronghold-Protocol/releases/tag/v0.3.4-20p.3) 是预发布，只发布源码与更新说明，不提供完整包或增量包。这不改变旧版已经发布的附件。
-
-本次的变更与验证边界见 [v0.4.1-20p.2 发行说明](releases/v0.4.1-20p.2.md)：上游 0.4.1 同步、规程大厅与协议数据库、二十人适配。
 
 便携包只在正式 release 提供；预发布只发布源码与更新说明，不构建便携包或增量包（D050）。
 
@@ -25,10 +25,10 @@
 
 ## 素材来源与排除规则
 
-美术、音频、字体及配套素材索引仅直接取自作者上游 `v0.4.0` 的原始完整包：
+`v0.4.2-20p.1` 的美术、音频、字体及配套素材索引取自作者上游 `v0.4.2` 原始完整包。
 
-- 来源：[Stronghold-Protocol-v0.4.0.zip](https://github.com/sganggs/Stronghold-Protocol/releases/tag/v0.4.0)。
-- 完整归档 SHA-256：`aded7ef95d8494e377154a4e0db55cb317866518497ff3cab2d8b280e63a0b45`。
+- 来源包为 `Stronghold-Protocol-v0.4.2.zip`。[上游发行页](https://github.com/sganggs/Stronghold-Protocol/releases/tag/v0.4.2)
+- 完整归档 SHA-256 为 `05266fd656c7b1fe8f43faddf60480293d34e170576b3deb87faf447a4f4def3`。
 - 只允许其中的 `public/assets/`、`public/fonts/` 普通文件，以及原包的 `data/assets.json`、`data/local-assets.json`、`data/local-fx.json`。逐文件记录来源与 SHA-256，不从维护者本机同名目录取替代文件；配套索引一起保留，避免引用仅存在于本机的素材。
 - 上游原包自带部分 `public/assets/local/` 特效、场景及模型，按本次「仅上游现有素材」的要求保留；目录名 `local` 本身不能判定文件属于我们。本分支自行提取或新增的同路径文件不得覆盖它们。
 - 排除本机 `data/local-skins.json` 及其他未经上游归档核验的素材索引、个人时装、特效 / 场景输出、私人记录、公告、运行配置、原始报告、缓存或其他服务文件。
@@ -43,7 +43,7 @@
 - `app/docs/LOCAL_ASSET_EXTRACTION.md`：Python 环境、皮肤图片 / 模型 / 特效提取与核验。
 - `app/docs/REFERENCES.md`：参考开发者、功能思路、冻结版本与采用范围。
 - `app/docs/RELEASE_PACKAGES.md`：本页。
-- `app/docs/releases/v0.4.1-20p.2.md`：简明更新内容及素材边界。
+- `app/docs/releases/v0.4.2-20p.1.md`：简明更新内容及素材边界。
 - `RELEASE.json`：候选版本、源码提交、目标平台和上游归档来源。
 - `PACKAGE-MANIFEST.json`：包内实际文件的大小与 SHA-256。
 
@@ -55,4 +55,4 @@
 
 核验包括来源归档哈希、来源路径与文件哈希、本机提取输出的排除、依赖及许可证、归档 CRC / 哈希、脚本权限和本机可运行目标的启动检查。上游素材及配套索引的文件集合必须完整一致；缺项、额外本机文件或同路径替换均拒绝。macOS 的实机启动不能由 Windows 或 Linux 的结构检查替代；实际结果单独写入候选核验清单。
 
-候选目录额外生成简明 `ReleaseNotes.md` 与完整 `ServerAnnouncement.md`：Release 概括上游与本分支变化，服务器公告完整保留上游 0.3.3 / 0.3.2 日志及贡献者署名，再追加本分支更新。公告稿不放入运行包，也不因生成而自动发布；服务器实际更新后再发布公告，不能提前声称新功能已经上线。
+候选目录生成 `ReleaseNotes.md` 和 `ServerAnnouncement.md`。后者保留当前上游正式版的更新记录及贡献者署名，末尾追加本分支变化。公告稿供服务器更新后使用。

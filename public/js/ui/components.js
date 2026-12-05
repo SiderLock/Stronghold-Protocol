@@ -20,6 +20,7 @@ import { matchClockNow, emergencyClockAt, useStore } from '../store.js';
 import { data, useData, localAsset } from '../data.js';
 import { uiUrl } from './assetUrls.js';
 import { bondPhased } from './gameLogic/bonds.js';
+import { openCover, refreshCover } from './cover.js';
 
 /**
  * h() for htm with its static-subtree cache switched off. htm keeps the vnode it built for a fully static subtree in
@@ -437,18 +438,32 @@ export function Countdown({ deadline, seconds, total, warnAt = 10, label = 'COUN
 
 const modalStack = []; // open modals, topmost last: only the topmost handles keyboard focus / Escape
 
+const NOT_TYPED = ['button', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'reset', 'image', 'hidden'];
 /**
- * Share keyboard/focus ownership between Modal and custom cards using the same stack.
- * @param {boolean} open @param {Function} onClose @param {{ current: any }} boxRef
+ * A control that takes typed text — focusing it on a touch screen opens the on-screen keyboard; a read-only one (an
+ * export's text) does not. @param {Element|null} el
  */
-export function useModalFocus(open, onClose, boxRef) {
+export const textEntry = (el) => !!el && /** @type {any} */ (el).readOnly !== true
+  && (/** @type {any} */ (el).isContentEditable === true || el.tagName === 'TEXTAREA'
+    || (el.tagName === 'INPUT' && !NOT_TYPED.includes(String(el.getAttribute('type') || 'text').toLowerCase())));
+
+/**
+ * Share keyboard/focus ownership between Modal and custom cards using the same stack. The overlay also registers with
+ * ui/cover.js: `cover` 'dim' (default: a veil the screen shows through — the endless animations under it hold) or
+ * 'full' (it paints the whole screen — what it covers is not drawn), so the GPU tiles go to what is on top (§37.413).
+ * @param {boolean} open @param {Function} onClose @param {{ current: any }} boxRef @param {{ cover?: 'full'|'dim' }} [opts]
+ */
+export function useModalFocus(open, onClose, boxRef, { cover = 'dim' } = {}) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useLayoutEffect(() => {
     if (!open) return undefined;
     const token = {};
     modalStack.push(token);
+    // the focus is read before the overlay covers anything (a covered opener loses it), and given back only after
+    // the overlay is gone (a covered opener cannot take it)
     const prevFocus = typeof document !== 'undefined' ? document.activeElement : null;
+    const uncover = openCover(cover, boxRef);
     const box = boxRef.current;
     // The independent guide can open above SettingsModal (its z-index is higher than --z-modal).
     const topmost = () => modalStack[modalStack.length - 1] === token && !document.querySelector('.guide');
@@ -456,7 +471,14 @@ export function useModalFocus(open, onClose, boxRef) {
       && getComputedStyle(el).visibility !== 'hidden';
     const tabbable = () => [...box.querySelectorAll('button, [href], input, select, textarea, [tabindex], summary')]
       .filter((el) => el.tabIndex >= 0 && available(el));
-    const focusFirst = () => (tabbable()[0] || box).focus();
+    // a text field never takes the focus by itself: on a phone or tablet that opens the on-screen keyboard over a dialog the
+    // player came to read (the owner, 2026-12-03: 「移动端设备进设置会直接弹出输入法往搜索框输入」 — 设置's search box was
+    // its first control). The dialog itself takes it then; Tab still reaches the field, and `data-autofocus` marks a field
+    // that should take it (TextField `modalFocus`: a dialog whose purpose is typing).
+    const focusFirst = () => {
+      const el = tabbable()[0];
+      (el && !textEntry(el) ? el : box).focus();
+    };
     const onKey = (e) => {
       if (!topmost()) return;
       if (e.key === 'Escape' && closeRef.current) {
@@ -486,26 +508,34 @@ export function useModalFocus(open, onClose, boxRef) {
       window.removeEventListener('focusin', onFocus);
       const i = modalStack.indexOf(token);
       if (i >= 0) modalStack.splice(i, 1);
+      uncover();
       prevFocus?.focus?.();
     };
   }, [open]);
+  // the overlay's element may be replaced while it is open: the cover follows it
+  useLayoutEffect(() => { if (open) refreshCover(); });
 }
 
 /**
  * Modal dialog (declarative). Esc / backdrop click call onClose.
  * @param {{ open: boolean, title?: any, micro?: string, tone?: string, onClose?: Function, actions?: any,
- *   width?: string, closeOnBackdrop?: boolean, class?: string, veilClass?: string, children?: any }} props
- * `veilClass` styles the backdrop itself (e.g. a dialog that dims the field without blurring it).
+ *   width?: string, closeOnBackdrop?: boolean, class?: string, veilClass?: string, cover?: 'full'|'dim', children?: any }} props
+ * `veilClass` styles the backdrop itself (e.g. a dialog that dims the field without blurring it). `cover` 'full' for a
+ * dialog that fills the screen with an opaque veil (what it covers is not drawn, ui/cover.js), else 'dim'.
  */
-export function Modal({ open, title, micro, tone = 'mint', onClose, actions, width, closeOnBackdrop = true, class: cls, veilClass, children }) {
+export function Modal({ open, title, micro, tone = 'mint', onClose, actions, width, closeOnBackdrop = true, closeX = false, closeTestId, class: cls, veilClass, cover = 'dim', children }) {
   const boxRef = useRef(null);
-  useModalFocus(open, onClose, boxRef);
+  useModalFocus(open, onClose, boxRef, { cover });
   if (!open) return null;
+  // `.modal__x`, the close in the box's top-right corner: shown when `closeX` (the dialog closes there and has no 关闭 in its
+  // footer), and in a match whose theme frame draws its own ✕ there, on that ✕ for every closable dialog (ui-theme.css, §37.457)
   return html`<div class=${cx('modal', veilClass)} role="presentation"
       onMouseDown=${(e) => { if (closeOnBackdrop && e.target === e.currentTarget && onClose) onClose(); }}>
-    <div ref=${boxRef} class=${cx('modal__box', 'brackets', `modal__box--${tone}`, cls)} role="dialog" aria-modal="true" tabindex="-1"
+    <div ref=${boxRef} class=${cx('modal__box', 'brackets', `modal__box--${tone}`, closeX && onClose && 'has-x', cls)} role="dialog" aria-modal="true" tabindex="-1"
          style=${width ? `width:${width}` : undefined}>
       <div class="modal__stripe" aria-hidden="true"></div>
+      ${onClose ? html`<button type="button" class="modal__x" aria-label=${t('关闭')} title=${t('关闭')} data-testid=${closeTestId || undefined}
+        data-autofocus=${closeX ? '' : undefined} onClick=${() => onClose()}><${Icon} name="close" /></button>` : null}
       ${title || micro ? html`<header class="modal__head">
         ${micro ? html`<${MicroLabel}>${micro}<//>` : null}
         ${title ? html`<h2 class="modal__title">${title}</h2>` : null}

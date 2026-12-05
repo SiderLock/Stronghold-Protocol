@@ -130,3 +130,24 @@ test('the per-tick index (inlined for speed) lists every enemy on exactly its co
     assert.equal(e._ebMulti, inRange.length > 1);
   }
 });
+
+test('a crowded bucket follows enemy order after enemies move away, hide, and come back', () => {
+  const { h } = arena([], Array.from({ length: 3 }, () => ({ key: 'still', pos: [10, 6] })));
+  h.step();
+  const [a, b, c] = h.b.enemies;
+  const tile = 10 * COLS + 6;
+  const check = expected => {
+    h.b._buildEnemyIndex();
+    assert.deepEqual(h.b._eb[tile].map(e => e.id), expected.map(e => e.id));
+    assert.deepEqual(h.b._et[tile].map(e => e.id), expected.map(e => e.id));
+  };
+  check([a, b, c]);
+  a.x = 4;
+  b.hidden = true;
+  check([c]);
+  c.x = 4;
+  check([]);
+  a.x = 6;
+  b.hidden = false;
+  check([a, b]);
+});

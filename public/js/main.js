@@ -247,7 +247,8 @@ function onRoomState(msg) {
   roomStateAt = Date.now();
   const myId = store.get().me.playerId;
   const seats = Array.isArray(room.seats) ? room.seats : [];
-  if (myId != null && seats.length && !seats.some((s) => s && s.playerId === myId) && !isSpectating(room, myId)) {
+  const spectator = isSpectating(room, myId);
+  if (myId != null && seats.length && !seats.some((s) => s && s.playerId === myId) && !spectator) {
     // We are no longer seated (kicked / left elsewhere) — neither in a player seat nor a spectator seat.
     if (store.get().room) toast(t('你已不在该同盟中'), 'warn');
     store.set({ room: null, match: emptyMatch() });
@@ -260,7 +261,7 @@ function onRoomState(msg) {
   // version's chess ids, and the server dropped the room's replay — it closes, back to the room.
   else if (prevRoom && prevRoom.code === room.code && !room.inMatch && roomVersion(prevRoom) !== roomVersion(room) && store.get().match.public) store.set({ match: emptyMatch() });
   store.set({ room });
-  identity.rememberMatch(room.inMatch && seats.some((seat) => seat?.playerId === myId)
+  identity.rememberMatch(room.inMatch && !spectator && seats.some((seat) => seat?.playerId === myId)
     ? { name: store.get().me.name, code: room.code || '' } : null);
   if (room.mode === 'coop' && typeof room.code === 'string') rememberRoom(room.code, room.test === true);
   maybeFinishRestore();
@@ -334,7 +335,7 @@ function wireNet() {
     // it arrives after the room is gone, also to a freshly loaded page; only a non-default one is written)
     const s = store.get();
     const version = s.room ? roomVersion(s.room) : matchFrameVersion({ result: res, public: s.match.public });
-    if (s.room?.test !== true && s.match.public?.test !== true) recordResult(res, { myId: s.me.playerId, roomMode: s.room?.mode ?? null, vs: s.room?.content?.vs ?? null, content: s.room?.content ?? null, version: isDefaultVersion(version) ? null : version, now: Date.now() });
+    if (s.room?.test !== true && s.match.public?.test !== true && !isSpectating(s.room, s.me.playerId)) recordResult(res, { myId: s.me.playerId, roomMode: s.room?.mode ?? null, vs: s.room?.content?.vs ?? null, content: s.room?.content ?? null, version: isDefaultVersion(version) ? null : version, now: Date.now() });
   });
   net.on('m.toast', (msg) => {
     const kind = ['info', 'success', 'warn', 'error'].includes(msg.kind) ? msg.kind : 'info';
@@ -416,9 +417,11 @@ function App() {
   useLang(); // a language switch re-renders the whole tree in place
   const [error, resetError] = useErrorBoundary((err) => console.error('[ui] screen crashed', err));
   const Screen = SCREENS[route] || LobbyScreen;
+  // the backdrop comes after the screen (its z-index keeps it under): theme.css hides it under a screen that paints all of
+  // itself with a sibling rule (§37.413)
   return html`<div class="app-root">
-    <div class="app-bg" aria-hidden="true"></div>
     ${error ? html`<${ScreenCrashed} error=${error} reset=${resetError} />` : html`<${Screen} key=${route} />`}
+    <div class="app-bg" aria-hidden="true"></div>
     <${TrustedNotice} />
     <${ConnectionBanner} />
     <${EmergencyBanner} />
@@ -529,8 +532,16 @@ async function boot() {
   // a cosmetic plugin's sound that will not load falls back like its art (content.js, DESIGN §32 P1a)
   installAudio({ getManifest: () => data.get('assets'), subscribe: store.subscribe, getState: store.get, selectRoute, seasonOf: musicSeason, settings: settingsStore.get(),
     onFailed: (url) => cosmetics.fail(url) });
-  // …and the music follows the art: the screen's track again when the cosmetic layers change its URLs
+  // …and the music follows the art: the screen's track again when the cosmetic layers change its URLs.
+  // installAudio runs before assets load, so the seasons key is chosen again once the manifest is in: a version id
+  // only when that file lists audio.seasons[<id>] (versions.js musicSeason). A missing file leaves the key alone.
   cosmetics.subscribe(() => audio.refreshBgm());
+  data.subscribe((name) => {
+    if (name !== 'assets') return;
+    const manifest = data.get('assets');
+    if (!manifest || typeof manifest !== 'object') return;
+    audio.setSeason(musicSeason(store.get(), manifest));
+  });
   // 自定义大厅背景与音乐 (ui/lobbyMedia.js): the player's own files of this browser, the music from the title on
   installLobbyMedia();
   data.load('assets').catch(() => {});

@@ -7,7 +7,7 @@
 //                           [--rehearsal N] [--bot ID] [--json out.json] [--quiet]
 //   node tools/botbench.mjs --compare old.json new.json      A/B tables (markdown) of two --json runs
 //   --version   official version id (default: act2autochess); workers and JSON records carry it
-//   --configs   comma list of <solo|coopN>:<FUNNY|NORMAL|HARD|ABYSS> (coopN = N bot seats, 1–4)
+//   --configs   comma list of <solo|coopN>:<difficulty or mode ID> (coopN = N bot seats, up to MAX_SEATS)
 //   --seeds N   matches per config (seeds S..S+N−1, default 10)
 //   --rehearsal layouts each bot rehearses per prep (default: the Match default)
 //   --json F    write the raw per-match records to F (the input of --compare)
@@ -36,6 +36,7 @@
 
 import { toolVersion } from './versions/runtime.mjs';
 import { DEFAULT_VERSION, officialModeId } from '../shared/versions.js';
+import { BASE_SEATS, MAX_SEATS } from '../shared/constants.js';
 import { performance } from 'node:perf_hooks';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -74,7 +75,9 @@ const configs = String(opt.configs || 'solo:FUNNY,solo:HARD,coop4:FUNNY,coop4:HA
   const [m, d] = s.split(':');
   const solo = m === 'solo';
   // the difficulty, or an official mode id of the version (规程's solo ladder: solo:mode_single_12)
-  return { name: s, mode: solo ? 'solo' : 'coop', players: solo ? 1 : Math.max(1, Math.min(4, Number(m.replace('coop', '')) || 4)), difficulty: /^mode_/.test(String(d)) ? String(d) : String(d || 'NORMAL').toUpperCase() };
+  const players = solo ? 1 : m === 'coop' ? BASE_SEATS : Number(/^coop(\d+)$/.exec(m)?.[1]);
+  if (!Number.isInteger(players) || players < 1 || players > MAX_SEATS) throw new RangeError(`Invalid botbench config: ${s}`);
+  return { name: s, mode: solo ? 'solo' : 'coop', players, difficulty: /^mode_/.test(String(d)) ? String(d) : String(d || 'NORMAL').toUpperCase() };
 });
 const seeds = Math.max(1, Number(opt.seeds) || 10);
 const seed0 = Number(opt.seed) || 1;
@@ -92,7 +95,7 @@ async function runOne(cfg, seed) {
   if (!modeId) throw new RangeError(`${cfg.name}: no ${cfg.mode} mode ${cfg.difficulty} in ${toolVersion}`);
   const difficulty = data.config.modes[modeId].difficulty;
   const m = new Match({
-    roomCode: 'BENCH', mode: cfg.mode, difficulty, modeId, seats, seed, data, log, scheduler: sched, botRehearsal: rehearsal,
+    roomCode: 'BENCH', mode: cfg.mode, difficulty, modeId, seats, seed, data, version: toolVersion, log, scheduler: sched, botRehearsal: rehearsal,
     botStrategy: opt.bot || 'legacy', botStrategySeats: {},
     send: () => true, broadcast: () => {}, onEnd: (s) => { summary = s; },
   });
@@ -104,9 +107,9 @@ async function runOne(cfg, seed) {
   // rehearsal stepping time (Battle.step of the rehearsal fields)
   let rehMs = 0;
   const newBattle = m.newBattle.bind(m);
-  m.newBattle = (o) => {
-    const b = newBattle(o);
-    if (o && typeof o.fieldId === 'string' && o.fieldId.startsWith('r:') && typeof b.step === 'function') {
+  m.newBattle = (o, options) => {
+    const b = newBattle(o, options);
+    if (options?.preview && typeof b.step === 'function') {
       const step = b.step.bind(b);
       b.step = () => { const t0 = performance.now(); try { return step(); } finally { rehMs += performance.now() - t0; } };
     }
@@ -115,7 +118,7 @@ async function runOne(cfg, seed) {
   // every scheduler callback timed; a callback during which a bot became ready in PREP was that bot's prep
   const later = m.later.bind(m);
   let calMs = 0; // the tool's own calibration work inside a callback (subtracted)
-  m.later = (ms, fn) => later(ms, () => {
+  m.later = (ms, fn, options) => later(ms, () => {
     const before = new Map([...m.players.values()].map((p) => [p.playerId, p.ready]));
     const picked = m.sp ? Object.keys(m.sp.picks).length : 0;
     const phase = m.phase;
@@ -135,7 +138,7 @@ async function runOne(cfg, seed) {
     for (const p of m.players.values()) {
       if (p.isBot && before.get(p.playerId) === false && p.ready) rec.preps.push({ round, pid: p.playerId, ms: dt, rehMs: rehMs - r0, cpu, rehCpu: dt > 0 ? cpu * ((rehMs - r0) / dt) : 0 });
     }
-  });
+  }, options);
   // 机变 picks (cheap, timed per call) and bounties taken
   const apply = m._applyCard.bind(m);
   m._applyCard = (ps, idx) => {
@@ -165,6 +168,7 @@ async function runOne(cfg, seed) {
     };
   }
   let last = '';
+  const matchCpu = isMainThread ? process.cpuUsage() : null;
   const t0 = performance.now();
   m.start();
   await runMatch(m, () => {
@@ -206,13 +210,19 @@ async function runOne(cfg, seed) {
   rec.strategyMetrics = strategyMetrics(m, summary);
   rec.external = m.externalAI?.metrics;
   rec.ms = performance.now() - t0;
-  rec.errors = errors.length + m.errorCount;
+  if (matchCpu) {
+    const used = process.cpuUsage(matchCpu);
+    rec.cpuMs = (used.user + used.system) / 1000;
+  }
+  rec.simErrors = m.simErrors;
+  rec.errors = errors.length + m.errorCount + rec.simErrors;
   // Keep diagnostics in the JSON so a nonzero benchmark count is actionable.
   if (errors.length) rec.errorMessages = errors;
   if (m.errors.length) rec.matchErrors = m.errors;
   rec.victory = !!(summary && summary.victory);
   rec.roundsPassed = summary ? summary.roundsPassed : 0;
   rec.hidden = !!(summary && summary.hiddenReached);
+  rec.hiddenLayerSum = m.hiddenLayerSum;
   rec.bossRound = m.gd.bossRound;
   const alive = m.order.filter((p) => p.alive);
   rec.lpLeft = rec.victory && m.teamLp != null ? m.teamLp : alive.reduce((s, p) => s + Math.max(0, p.lpAtFinal ?? p.lp), 0);
@@ -291,6 +301,7 @@ function stats(records) {
     heurP50: pct(heur, 50), heurP95: pct(heur, 95),
     rehP50: pct(preps.map((p) => p.rehMs), 50), rehP95: pct(preps.map((p) => p.rehMs), 95),
     ms: records.reduce((s, r) => s + r.ms, 0),
+    cpuMs: records.every(r => Number.isFinite(r.cpuMs)) ? records.reduce((sum, r) => sum + r.cpuMs, 0) : null,
   };
 }
 
@@ -301,12 +312,12 @@ function compare(runs, names) {
   const f1 = (x) => x.toFixed(1);
   const f2 = (x) => x.toFixed(2);
   const four = (a, f = f1) => a.map(f).join(' / ');
-  console.log('\n| config | run | matches | wins | rounds passed | LP left | reached boss | leaks/match | bounties (leaked) | funds lost/prep | refreshes/prep | merges/bot | errors |');
-  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  console.log('\n| config | run | matches | wins | rounds passed | LP left | reached boss | reached hidden | leaks/match | bounties (leaked) | funds lost/prep | refreshes/prep | merges/bot | errors |');
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const c of cfgs) runs.forEach((rs, i) => {
     const s = stats(rs.filter((r) => r.config === c));
     if (!s.n) return;
-    console.log(`| ${c} | ${names[i]} | ${s.n} | ${s.wins} (${Math.round((100 * s.wins) / s.n)} %) | ${f2(s.rounds)} | ${f1(s.lpLeft)} | ${s.reachedBoss} | ${f1(s.leaks)} | ${s.bounties} (${s.bountyLeaks}) | ${f2(s.lost)} | ${s.refreshes == null ? 'n/a' : f2(s.refreshes)} | ${f2(s.merges)} | ${s.errors} |`);
+    console.log(`| ${c} | ${names[i]} | ${s.n} | ${s.wins} (${Math.round((100 * s.wins) / s.n)} %) | ${f2(s.rounds)} | ${f1(s.lpLeft)} | ${s.reachedBoss} | ${s.hidden} | ${f1(s.leaks)} | ${s.bounties} (${s.bountyLeaks}) | ${f2(s.lost)} | ${s.refreshes == null ? 'n/a' : f2(s.refreshes)} | ${f2(s.merges)} | ${s.errors} |`);
   });
   console.log('\n| config | run | shop level R4/7/10/13 | board value R4/7/10/13 | Σ bond tiers | activated layers | elites deployed |');
   console.log('|---|---|---|---|---|---|---|');
@@ -358,12 +369,12 @@ function compare(runs, names) {
     if (!s.n) return;
     console.log(`| ${c} | ${names[i]} | ${s.prepN} | ${f1(s.cpuP50)} / ${f1(s.cpuP95)} | ${f1(s.hcpuP50)} / ${f1(s.hcpuP95)} | ${f1(s.cpuSum / 1000)} | ${f1(s.hcpuSum / 1000)} | ${f2(s.cpuSum / 1000 / s.n)} |`);
   });
-  console.log('\n| config | run | bot preps | prep ms p50 / p95 | heuristics ms p50 / p95 | rehearsal ms p50 / p95 | R1–R10 preps: prep / heuristics p50 / p95 | 机变 pick ms p50 / p95 (n) | match wall s |');
-  console.log('|---|---|---|---|---|---|---|---|---|');
+  console.log('\n| config | run | bot preps | prep ms p50 / p95 | heuristics ms p50 / p95 | rehearsal ms p50 / p95 | R1–R10 preps: prep / heuristics p50 / p95 | 机变 pick ms p50 / p95 (n) | Σ match wall s | Σ match CPU s |');
+  console.log('|---|---|---|---|---|---|---|---|---|---|');
   for (const c of cfgs) runs.forEach((rs, i) => {
     const s = stats(rs.filter((r) => r.config === c));
     if (!s.n) return;
     const e = s.early;
-    console.log(`| ${c} | ${names[i]} | ${s.prepN} | ${f1(s.prepP50)} / ${f1(s.prepP95)} | ${f1(s.heurP50)} / ${f1(s.heurP95)} | ${f1(s.rehP50)} / ${f1(s.rehP95)} | ${e.n}: ${f1(e.p50)} / ${f1(e.p95)} · ${f1(e.h50)} / ${f1(e.h95)} | ${f2(s.pickP50)} / ${f2(s.pickP95)} (${s.pickN}) | ${f1(s.ms / 1000)} |`);
+    console.log(`| ${c} | ${names[i]} | ${s.prepN} | ${f1(s.prepP50)} / ${f1(s.prepP95)} | ${f1(s.heurP50)} / ${f1(s.heurP95)} | ${f1(s.rehP50)} / ${f1(s.rehP95)} | ${e.n}: ${f1(e.p50)} / ${f1(e.p95)} · ${f1(e.h50)} / ${f1(e.h95)} | ${f2(s.pickP50)} / ${f2(s.pickP95)} (${s.pickN}) | ${f1(s.ms / 1000)} | ${s.cpuMs == null ? 'n/a' : f1(s.cpuMs / 1000)} |`);
   });
 }

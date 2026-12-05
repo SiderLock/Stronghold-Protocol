@@ -107,6 +107,7 @@ export class FxLibrary {
     this.destroyed = false;
     this.imageRevision = 0;
     this.abort = typeof AbortController === 'function' ? new AbortController() : null;
+    this.sources = new Map();   // id → { prefabs, meshes, textures }: extra files (a theme's board trap, render/vfx/boardTrap.js)
   }
 
   /** Load the file list (once). Resolves to `available`. */
@@ -148,7 +149,46 @@ export class FxLibrary {
   }
 
   /** Effects were extracted (the file list names prefabs). */
-  get available() { return !!this._available; }
+  get available() { return !!this._available || this.sources.size > 0; }
+
+  /**
+   * Register extra files by key outside the file list: { prefabs: { key: url }, meshes: { key: url }, textures:
+   * { key: { url, half?, info } } } — a theme pack's board trap (DESIGN §37.456), whose files live in the theme's group
+   * (server URLs, or blob: URLs of an imported pack). The file list keeps precedence for a key it also names.
+   */
+  addSource(id, src) {
+    this.sources.set(String(id), { prefabs: isObj(src?.prefabs) ? src.prefabs : {}, meshes: isObj(src?.meshes) ? src.meshes : {}, textures: isObj(src?.textures) ? src.textures : {} });
+  }
+
+  /** Drop a source and what was loaded from it (its prefabs, meshes and textures). */
+  removeSource(id) {
+    const src = this.sources.get(String(id));
+    if (!src) return false;
+    this.sources.delete(String(id));
+    for (const k of Object.keys(src.prefabs)) { this.descs.delete(k); this.defs.delete(k); }
+    for (const k of Object.keys(src.meshes)) { this.meshes.delete(k); this.meshLoads.delete(k); }
+    for (const k of Object.keys(src.textures)) for (const h of [0, 1]) {
+      const key = `${k}|${h}`;
+      this.images.get(key)?.image?.close?.();
+      this.images.delete(key);
+      this.imageLoads.delete(key);
+    }
+    return true;
+  }
+
+  /** A texture's file-list entry, else a source's: { path, half }. */
+  _texEntry(key) {
+    const e = this.groups?.['fx/tex']?.[key];
+    if (isObj(e)) return e;
+    for (const s of this.sources.values()) { const t = s.textures[key]; if (isObj(t) && typeof t.url === 'string') return { path: t.url, half: t.half }; }
+    return null;
+  }
+
+  /** A source texture's textures.json-like record, or null. */
+  _srcInfo(key) {
+    for (const s of this.sources.values()) { const t = s.textures[key]; if (isObj(t) && isObj(t.info)) return t.info; }
+    return null;
+  }
 
   /** Missing optional mappings are one console note per view, including machines without an official index. */
   notePluginUnit(unit) {
@@ -178,7 +218,10 @@ export class FxLibrary {
   /** URL of a file-list entry. */
   url(group, key) {
     const e = this.groups?.[group]?.[key];
-    return isObj(e) && typeof e.path === 'string' ? e.path : null;
+    if (isObj(e) && typeof e.path === 'string') return e.path;
+    const kind = group === 'fx/prefabs' ? 'prefabs' : group === 'fx/mesh' ? 'meshes' : null;
+    if (kind) for (const s of this.sources.values()) { const u = s[kind][key]; if (typeof u === 'string') return u; }
+    return null;
   }
 
   has(key) { return this.pluginFx?.descriptors.has(String(key || '').toLowerCase()) || !!this.url('fx/prefabs', String(key || '').toLowerCase()); }
@@ -252,13 +295,14 @@ export class FxLibrary {
     const k = String(key || '').toLowerCase();
     const revision = this.pluginRevision || 0;
     if (this.defs.has(k)) return this.defs.get(k);
-    const desc = await this.descriptor(k);
-    if (this.destroyed) return null;
+    const pending = this.descriptor(k);
+    const desc = await pending;
+    if (this.destroyed || this.descs.get(k) !== pending) return null;
     if (k.startsWith('plugin:') && revision !== (this.pluginRevision || 0)) return null;
     if (this.defs.has(k)) return this.defs.get(k);
     if (!desc) { this.defs.set(k, null); return null; }
     await Promise.all((desc.meshes || []).map((m) => this.loadMesh(m)));
-    if (this.destroyed) return null;
+    if (this.destroyed || this.descs.get(k) !== pending) return null;
     if (k.startsWith('plugin:') && revision !== (this.pluginRevision || 0)) return null;
     if (this.defs.has(k)) return this.defs.get(k);
     const def = compileEffect(desc, this);
@@ -284,7 +328,15 @@ export class FxLibrary {
       p = this.init().then(() => {
         const url = this.url('fx/mesh', key);
         return url ? this._limit(() => this._json(url), true) : null;
-      }).then((m) => { if (this.destroyed) return null; const d = normalizeMesh(m); this.meshes.set(key, d); return d; }, () => { if (!this.destroyed) this.meshes.set(key, null); return null; });
+      }).then((m) => {
+        if (this.destroyed || this.meshLoads.get(key) !== p) return null;
+        const data = normalizeMesh(m);
+        this.meshes.set(key, data);
+        return data;
+      }, () => {
+        if (!this.destroyed && this.meshLoads.get(key) === p) this.meshes.set(key, null);
+        return null;
+      });
       this.meshLoads.set(key, p);
     }
     return p;
@@ -304,18 +356,19 @@ export class FxLibrary {
     const id = `${key}|${half ? 1 : 0}`;
     const revision = this.pluginRevision || 0;
     const imageRevision = this.imageRevision;
-    const stale = () => this.destroyed || imageRevision !== this.imageRevision || (key.startsWith('plugin:') && revision !== (this.pluginRevision || 0));
     if (this.images.has(id)) return Promise.resolve(this.images.get(id));
     if (this.onGpu.has(id)) return Promise.resolve(null);
     let p = this.imageLoads.get(id);
+    const stale = () => this.destroyed || imageRevision !== this.imageRevision || this.imageLoads.get(id) !== p
+      || (key.startsWith('plugin:') && revision !== (this.pluginRevision || 0));
     if (!p) {
       p = Promise.all([this.init(), this.texInfo()]).then(async ([, infos]) => {
         if (stale()) return null;
-        const e = this.groups?.['fx/tex']?.[key];
+        const e = this._texEntry(key);
         const url = isObj(e) ? (half && typeof e.half === 'string' ? e.half : e.path) : null;
-        if (!url) return null;
+        if (typeof url !== 'string' || !url) return null;
         const img = await this._limit(() => stale() ? null : this._image(url));
-        return img ? { image: img.image, flipped: img.flipped, info: infos[key] || {} } : null;
+        return img ? { image: img.image, flipped: img.flipped, info: infos[key] || this._srcInfo(key) || {} } : null;
       }).then((r) => {
         if (stale()) { r?.image?.close?.(); return null; }
         this.images.set(id, r); this._notify(); return r;
@@ -333,7 +386,9 @@ export class FxLibrary {
   /** Decode an image: an ImageBitmap flipped for GL (v = 0 at the bottom row), else an HTMLImageElement. */
   async _image(url) {
     let objectUrl = null;
-    if (typeof createImageBitmap === 'function' && this.fetch) {
+    // Imported theme pack pictures use blob: URLs, which img-src permits under the page's 'self' connect-src.
+    const imported = url.startsWith('blob:');
+    if (!imported && typeof createImageBitmap === 'function' && this.fetch) {
       const res = await this.fetch(url, { signal: this.abort?.signal });
       if (!res.ok) throw new Error(`fx ${res.status} ${url}`);
       const blob = await res.blob();
@@ -350,11 +405,17 @@ export class FxLibrary {
     try {
       const image = await new Promise((resolve, reject) => {
         const im = new Image();
-        im.crossOrigin = 'anonymous';
+        if (!imported) im.crossOrigin = 'anonymous';
         im.onload = () => resolve(im);
         im.onerror = () => reject(new Error(`fx image ${url}`));
         im.src = objectUrl || url;
       });
+      if (imported && typeof createImageBitmap === 'function') {
+        try {
+          const bitmap = await createImageBitmap(image, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+          return { image: bitmap, flipped: true };
+        } catch { /* GL can flip the original image when the browser rejects bitmap options. */ }
+      }
       return { image, flipped: false };
     } finally { if (objectUrl) URL.revokeObjectURL(objectUrl); }
   }
@@ -413,6 +474,7 @@ export class FxLibrary {
     while (this.queue.length) this.queue.shift()();
     this.listeners.clear();
     this.descs.clear(); this.defs.clear(); this.meshes.clear(); this.meshLoads.clear(); this.failed.clear();
+    this.sources.clear();
     this.groups = null; this.list = null; this.pluginFx = null; this.assets = null;
     this._init = null; this._index = null; this._texInfo = null;
     this._available = false;

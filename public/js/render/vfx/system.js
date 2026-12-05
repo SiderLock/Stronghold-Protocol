@@ -328,13 +328,20 @@ export class OfficialFx {
   }
 
   /** Remove every effect (battle reset). */
-  clear() {
+  clear({ resources = false } = {}) {
     for (const fx of this.effects) fx.kill();
     this.effects.length = 0;
     for (const h of this.pending) h.cancelled = true;
     this.pending.length = 0;
     for (const bucket of this.unitBack.values()) if (!bucket.container.destroyed) bucket.container.destroy();
     this.unitBack.clear();
+    if (resources) {
+      // This layer's source changed. Its GPU resources and pooled effects can still describe the old source.
+      try { this.glr?.destroy(); } catch { /* the context may be gone */ }
+      this.glr = null;
+      this.warmQueue.length = 0;
+      this.pool.clear();
+    }
   }
 
   /** Raw-GL geometry already uses world coordinates; the container contributes only its owner's painter order. */

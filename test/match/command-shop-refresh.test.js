@@ -12,7 +12,7 @@ import { SharedPool } from '../../server/match/pool.js';
 import { createRegistry } from '../../server/match/effectsMeta.js';
 import { makeMatch } from './harness.js';
 import { beginCommandPrep } from '../../server/match/bandCommands.js';
-import { botUseCommand } from '../../server/match/bot.js';
+import { botPrep, botUseCommand } from '../../server/match/bot.js';
 import { shopModelFromPrivate } from '../../public/js/ui/shop/adapter/model.js';
 import { AutoChessStylizedShopSlotsPanel } from '../../public/js/ui/shop/slots.js';
 
@@ -194,4 +194,29 @@ test('a bot reaches the same command refresh and also leaves the queue', (t) => 
   assert.equal(ps.shop.specialRefreshCharges, 2);
   assert.equal(ps.counters['band:pepe:special'], 4);
   assert.equal(shopModelFromPrivate(ps.privateView()).isSpecialRecruit, false);
+});
+
+test('a grouped 渡桥 bot buys an opening board and saves its one-off command until a deployed copy can roll', (t) => {
+  const { m } = makeMatch({ data, humans: 6, bots: 14, seed: 27, difficulty: 'NORMAL', fake: true })
+    .start().toPrep();
+  t.after(() => m.dispose());
+  const ps = m.order.find(p => p.isBot && p.bandId === 'band_high');
+  assert.ok(ps);
+  assert.equal(ps.funds, 4);
+  assert.equal(ps.deployCount, 0);
+  botPrep(m, ps);
+  assert.equal(ps.stats.buys, 2);
+  assert.equal(ps.deployCount, 2);
+  assert.equal(ps.command.records.aceffect_band_106.totalUsed, 0);
+  assert.ok(ps.setReady(false).ok);
+  ps.funds = 4;
+  // Even an occupied board yields no recruits if the shared group has run out of those bases.
+  const bases = [...new Set([...ps.board.values()].filter(p => p.kind === 'chess').map(p => ps.gd.baseIdOf(p.id)))];
+  for (const base of bases) ps.pool.take(base, ps.pool.left(base));
+  assert.equal(botUseCommand(m, ps), false);
+  assert.equal(ps.funds, 4);
+  ps.pool.give(bases[0], 1);
+  assert.equal(botUseCommand(m, ps), true);
+  assert.equal(ps.funds, 1);
+  assert.equal(ps.command.records.aceffect_band_106.totalUsed, 1);
 });

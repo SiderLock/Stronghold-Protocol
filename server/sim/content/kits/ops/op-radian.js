@@ -61,7 +61,7 @@
 import { num, talentBb, skillRec, up } from '../shared/tier1.js';
 import { summonDeck, holdBuff, tokenStat, summonTriggerArea } from '../shared/summoner.js';
 import { acquireTargets } from '../../../ai.js';
-import { aggregateMods } from '../../../buffs.js';
+import { buffStatFactor } from '../../../buffs.js';
 import { dirVec } from '../../../dir.js';
 import { COLS } from '../../../constants.js';
 import { hypot } from '../../../detmath.js';
@@ -104,10 +104,7 @@ function inspire(battle, target, val, src, stat) {
   const key = stat === 'atk' ? 'inspire' : `inspire:${stat}`;
   const cur = target.findBuff(key);
   if (cur && cur.data && cur.data.src !== src.id && cur.data.val > val && cur.timeLeft > 0.1) return;
-  const { add, mul } = aggregateMods(target.buffs.filter((b) => b.key !== key));
-  const f = stat === 'def' ? Math.max(0, 1 + (add.defPct ?? 0)) * (mul.defMul ?? 1)
-    : stat === 'hp' ? Math.max(0, 1 + (add.hpPct ?? 0)) * (mul.hpMul ?? 1)
-      : Math.max(0, 1 + (add.atkPct ?? 0)) * (mul.atkMul ?? 1);
+  const f = buffStatFactor(target.buffs, key, stat);
   const flat = f > 1e-6 ? val / f : val;
   const mods = stat === 'def' ? { defFlat: flat } : stat === 'hp' ? { hpFlat: flat } : { atkFlat: flat };
   battle.addBuff(target, { key, mods, duration: INSPIRE_IV + 0.25, refresh: 'replace', source: src, status: 'inspire', data: { src: src.id, val } });

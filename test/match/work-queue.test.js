@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createWorkQueue } from '../../server/match/workQueue.js';
 import { RealScheduler, VirtualScheduler } from '../../server/match/scheduler.js';
 import { FreezeScheduler } from '../../server/match/freezeScheduler.js';
@@ -13,6 +14,18 @@ function fixture(options = {}) {
   return { queue, now: () => at, spend(ms) { at += ms; }, pending: () => turns.size,
     turn() { const [id, fn] = turns.entries().next().value; turns.delete(id); fn(); } };
 }
+
+test('runnable slices drain on a quiet host without another timer or socket wakeup', () => {
+  const module = new URL('../../server/match/workQueue.js', import.meta.url).href;
+  const program = `
+    import { createWorkQueue } from ${JSON.stringify(module)};
+    const queue = createWorkQueue({ budgetMs: 0 });
+    queue.submit(() => queue.submit(() => console.log(queue.stats().turns)));
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', program], { encoding: 'utf8', timeout: 10000 });
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout.trim(), '2');
+});
 
 test('fourteen AI jobs share one turn budget and let unrelated work run between them', () => {
   const f = fixture(), seen = [];

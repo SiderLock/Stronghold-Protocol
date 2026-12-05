@@ -10,7 +10,7 @@
 import { seedReleaseRead } from '../helpers/releaseNotes.js';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, unlinkSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipStored } from '../../tools/theme-template.mjs';
@@ -47,13 +47,15 @@ describe('界面主题 (headless Chrome)', { skip: !ENABLED && 'set SP_E2E=1 (an
       version: '1.0.0',
       description: 'e2e',
       colors: { skinLightColor: '#123456' },
-      images: { shop_main: 'ui/shop.png' },
+      // own_dialog's close: the ✕ its frame draws (§37.457) — the dialogs' close button goes there
+      images: { shop_main: 'ui/shop.png', own_dialog: { src: 'ui/dialog.png', slice: [8, 8, 8, 8], close: [6, 5] } },
       banners: { gameStart: 'fx/start.png' },
     });
     const zipPath = join(dir, 'theme.zip');
     writeFileSync(zipPath, zipStored([
       { name: 'theme.json', data: Buffer.from(json) },
       { name: 'ui/shop.png', data: PNG },
+      { name: 'ui/dialog.png', data: PNG },
       { name: 'fx/start.png', data: PNG },
     ]));
 
@@ -84,12 +86,19 @@ describe('界面主题 (headless Chrome)', { skip: !ENABLED && 'set SP_E2E=1 (an
     assert.equal(painted.color, '#123456');
     assert.match(painted.slot, /shop_main/);
     assert.match(painted.shop, /blob:/);
+    const dialogX = () => page.evaluate(() => {
+      const root = document.documentElement;
+      const css = getComputedStyle(root);
+      return [root.dataset.spOwnDialogX || '', css.getPropertyValue('--sp-own-x-r').trim(), css.getPropertyValue('--sp-own-x-t').trim()];
+    });
+    assert.deepEqual(await dialogX(), ['1', '6', '5'], 'the pack\'s own dialog ✕');
 
     await page.reload({ waitUntil: 'networkidle0', timeout: 60000 });
     await page.waitForFunction(
       () => getComputedStyle(document.documentElement).getPropertyValue('--sp-c-skin-light').trim() === '#123456',
       { timeout: 15000 },
     );
+    assert.deepEqual(await dialogX(), ['1', '6', '5'], 'the stored pack keeps its dialog ✕');
 
     await page.goto(`${base}/dev/game-mock.html?shot=1&phase=BATTLE_CHECK`, { waitUntil: 'networkidle0', timeout: 60000 });
     // 协议启动 shows its own screen only once that art is in (ui/protocolBoot.js); otherwise the plate falls back to the
@@ -103,5 +112,56 @@ describe('界面主题 (headless Chrome)', { skip: !ENABLED && 'set SP_E2E=1 (an
     }, { timeout: 15000, polling: 100 });
     assert.deepEqual(problems, []);
     await page.close();
+  });
+
+  test('custom check sprites survive hover and active state', async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'sp-theme-hud-'));
+    const zipPath = join(dir, 'theme.zip');
+    const json = JSON.stringify({
+      spTheme: 1, id: 'hud-e2e', name: 'HUD',
+      images: { img_check_player: 'ui/check.png', img_check_enemy: 'ui/check.png' },
+    });
+    writeFileSync(zipPath, zipStored([
+      { name: 'theme.json', data: Buffer.from(json) },
+      { name: 'ui/check.png', data: PNG },
+    ]));
+    t.after(() => { unlinkSync(zipPath); rmdirSync(dir); });
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await page.setViewport({ width: 1280, height: 800 });
+    await seedReleaseRead(page);
+    await page.goto(`${base}/dev/game-mock.html?shot=1&phase=PREP`, { waitUntil: 'networkidle0', timeout: 60000 });
+    await page.click('button.gm__gear[aria-label="设置"]');
+    await page.click('[data-settings-tab="appearance"]');
+    await page.waitForSelector('[data-testid="theme-import-zip"]');
+    await (await page.$('[data-testid="theme-import-zip"]')).uploadFile(zipPath);
+    await page.waitForFunction(() => document.documentElement.dataset.spTheme === 'hud-e2e');
+    const waitForImage = (selector) => page.waitForFunction(
+      (sel) => getComputedStyle(document.querySelector(sel)).backgroundImage !== 'none',
+      { timeout: 15000, polling: 100 },
+      selector,
+    );
+    for (const selector of ['[data-testid="check-player"]', '[data-testid="check-enemy"]']) {
+      for (const sprite of [false, true]) {
+        await page.mouse.move(0, 0);
+        await page.$eval(selector, (el, hasSprite) => {
+          el.classList.toggle('has-sprite', hasSprite);
+          el.classList.remove('is-on');
+          el.style.setProperty('--chk-sprite', 'none');
+        }, sprite);
+        await waitForImage(selector);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const normal = await page.$eval(selector, (el) => getComputedStyle(el).backgroundImage);
+        assert.notEqual(normal, 'none');
+        await page.hover(selector);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        assert.equal(await page.$eval(selector, (el) => getComputedStyle(el).backgroundImage), normal, `${selector} hover (sprite=${sprite})`);
+        if (selector.includes('player')) {
+          await page.$eval(selector, (el) => el.classList.add('is-on'));
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          assert.equal(await page.$eval(selector, (el) => getComputedStyle(el).backgroundImage), normal, 'active player button');
+        }
+      }
+    }
   });
 });

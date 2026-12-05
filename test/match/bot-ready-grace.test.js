@@ -45,6 +45,61 @@ test('多组房间：真人全部准备后 AI 在宽限期内收尾，本轮不�
   for (const ps of m.players.values()) if (ps.isBot) assert.equal(ps.ready, true, `AI ${ps.playerId} was finalized`);
 });
 
+test('20 人秒准备时后排 AI 也能购物并上场，宽限内不再生成预演', (t) => {
+  const h = makeMatch({ humans: 6, bots: 14, seed: 21, fake: true, botRehearsal: 3 }).start().toPrep();
+  const m = h.m;
+  t.after(() => m.dispose());
+  let previews = 0;
+  const build = m.newBattle.bind(m);
+  m.newBattle = (opts, config) => {
+    if (config?.preview) previews++;
+    return build(opts, config);
+  };
+  for (const ps of m.order) if (!ps.isBot) readyHuman(m, ps.playerId);
+  assert.ok(h.run(() => m.phase !== PHASE.PREP));
+  assert.equal(previews, 0);
+  const bots = m.order.filter(ps => ps.isBot);
+  assert.equal(bots.length, 14);
+  for (const ps of bots) {
+    assert.ok(ps.stats.buys > 0 && ps.deployCount > 0, `seat ${ps.seat} bought and deployed`);
+  }
+});
+
+test('真人撤销准备会解除宽限，重新准备时使用完整宽限', (t) => {
+  stallAiReady(t);
+  const h = makeMatch({ humans: 1, bots: 5, seed: 23, fake: true }).start().toPrep();
+  const m = h.m;
+  t.after(() => m.dispose());
+  readyHuman(m, 'p_0');
+  h.sched.advance(1000);
+  assert.deepEqual(m.handle('p_0', { t: 'g.ready', ready: false }), { ok: true });
+  assert.equal(m._botReadyGrace, null);
+  readyHuman(m, 'p_0');
+  h.sched.advance(BOT_READY_GRACE_MS - 1);
+  assert.equal(m.phase, PHASE.PREP);
+  h.sched.advance(1);
+  assert.notEqual(m.phase, PHASE.PREP);
+});
+
+test('掉线或托管会重算宽限：至少需要一名在线手动真人，同局重连仍能继续部署', (t) => {
+  stallAiReady(t);
+  const h = makeMatch({ humans: 2, bots: 4, seed: 23, fake: true }).start().toPrep();
+  const m = h.m;
+  t.after(() => m.dispose());
+  readyHuman(m, 'p_0');
+  assert.ok(!m._botReadyGrace);
+  m.onDisconnect('p_1');
+  assert.ok(m._botReadyGrace);
+  m.onReconnect('p_1');
+  assert.equal(m._botReadyGrace, null);
+  assert.deepEqual(m.handle('p_1', { t: 'g.autoplay', on: true }), { ok: true });
+  assert.ok(m._botReadyGrace);
+  m.onDisconnect('p_0');
+  assert.equal(m._botReadyGrace, null);
+  h.sched.advance(BOT_READY_GRACE_MS + 1);
+  assert.equal(m.phase, PHASE.PREP);
+});
+
 test('单组房间（≤5 人）保持原节奏：AI 没准备就等到本轮倒计时', (t) => {
   stallAiReady(t);
   const h = makeMatch({ mode: 'coop', difficulty: 'NORMAL', humans: 2, bots: 1, seed: 22 }).start();

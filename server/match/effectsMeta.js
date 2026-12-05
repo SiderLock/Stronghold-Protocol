@@ -857,13 +857,19 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     },
 
     // ---- team
-    teammates: () => m.alivePlayers().filter((p) => p !== ps).map((p) => makeCtx(m, p, source, hook, null)),
-    player: (playerId) => { const p = m.players.get(playerId); return p && p.alive ? makeCtx(m, p, source, hook, null) : null; },
+    teammates: (projection = null) => m.alivePlayers().filter((p) => p.playerId !== ps.playerId).map((p) => {
+      const mate = preview?.players.get(p.playerId) || p;
+      // Global battle-start effects read every seat's strategy for every preview.
+      // These three reads avoid constructing a complete effect API for each seat.
+      if (projection === 'bands') return { playerId: mate.playerId, bandId: () => mate.bandId,
+        commandEffectId: mate.command?.currentEffectId ?? null };
+      return makeCtx(m, mate, source, hook, null, preview);
+    }),
+    player: (id) => {
+      const p = m.players.get(id);
+      return p?.alive ? makeCtx(m, preview?.players.get(id) || p, source, hook, null, preview) : null;
+    },
   };
   if (!preview) return ctx;
-  const forPlayer = (p) => makeCtx(m, preview.players.get(p.playerId) || p, source, hook, null, preview);
-  return previewContext(ctx, preview, {
-    teammates: () => m.alivePlayers().filter((p) => p.playerId !== ps.playerId).map(forPlayer),
-    player: (id) => { const p = m.players.get(id); return p?.alive ? forPlayer(p) : null; },
-  });
+  return previewContext(ctx, preview, { teammates: ctx.teammates, player: ctx.player });
 }

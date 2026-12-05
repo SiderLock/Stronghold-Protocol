@@ -38,7 +38,17 @@ test('a departed host can return as spectator, leave, and take over an AI', asyn
   const id = host.id, bot = m.order[2];
   assert.equal((await host.request({t:'room.leave'})).t, 'ok');
   assert.equal(room.seatOf(id).left, true);
+  host.clearInbox();
+  const spectateAt = host.log.length;
   assert.equal((await host.request({t:'room.spectate', code:room.code})).t, 'ok');
+  await host.waitFor('m.field', f => f.fieldId === `n:${mate.id}` && f.prep);
+  assert.equal((await host.request({t:'g.watch', fieldId:`n:${mate.id}`})).t, 'ok');
+  assert.equal((await host.request({t:'g.refresh'})).code, 'SPECTATOR');
+  assert.equal((await host.request({t:'room.loadout', entries:{}})).t, 'ok');
+  assert.ok(host.log.slice(spectateAt).every(f => f.t !== 'm.private'));
+  assert.equal((await host.request({t:'room.spectate', code:room.code})).t, 'ok');
+  assert.equal(room.spectators.filter(s => s.playerId === id).length, 1);
+  assert.equal(m.spectators.has(id), true);
   assert.equal((await host.request({t:'room.leave'})).t, 'ok');
   assert.equal(room.spectatorOf(id), null);
   assert.equal(m.spectators.has(id), false);

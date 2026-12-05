@@ -243,6 +243,24 @@ function bountyCard(enemyName) {
   return { kind: 'bounty', id: c.effectId, name: c.name, tier: c.tier, coin: c.coin, payout: c.payout, rounds: c.rounds >= 90 ? 2 : c.rounds, enemyKey: c.enemyKey, count: c.count };
 }
 
+test('grouped co-op: a ground-only lineup chooses a beatable ground bounty over a lighter flyer', (t) => {
+  const { m } = makeMatch({ humans: 6, seed: 27 }).start().toPrep(3);
+  t.after(() => m.dispose());
+  const ps = m.order[0];
+  const cards = [bountyCard('妖怪'), bountyCard('磨砻')];
+  assert.equal(botPickCard(m, ps, cards, [0, 1]), 0, 'an empty board has no demonstrated ground answer');
+  for (const id of ['chess_char_1_12_a', 'chess_char_1_18_a', 'chess_char_1_19_a']) give(m, ps, id);
+  arrange(m, ps);
+  assert.equal(botPickCard(m, ps, cards, [0, 1]), 1);
+  for (const [idx, card] of cards.entries()) {
+    ps.bounties = [{ id: 'test', card }];
+    const opts = m._normalOpts(ps, { preview: true });
+    assert.ok(opts.spawns.some(s => s.tag === 'bounty' && s.enemyKey === card.enemyKey));
+    const { leaked } = m.newBattle(opts, { preview: true }).runToEnd().perPlayer[ps.playerId];
+    assert.equal(leaked.some(s => s.enemyKey === card.enemyKey), idx === 0);
+  }
+});
+
 test('bounty pick: the card the own board can beat, never one it cannot (even when that one pays more)', () => {
   const h = soloBot({ seed: 5, difficulty: 'HARD' }).start();
   const m = h.m;

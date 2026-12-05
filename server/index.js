@@ -218,7 +218,7 @@ export async function startServer(opts = {}) {
   const announcementNotices = createAnnouncementNoticeMonitor({ store: announcements, network, log });
   // the plugin studio (DESIGN §32.9): its page and API for this machine and the local network; it watches plugins/ only
   // once it is used (hot reload), and rooms whose host is the author or alone follow a plugin's changes by themselves
-  const studio = opts.studio === false ? null : createStudio({ publicDir, pluginsDir, dataDir, registry: packs, lobby, sessions: registry, log, fetch: opts.fetch });
+  const studio = opts.studio === false ? null : createStudio({ publicDir, pluginsDir, dataDir, registry: packs, lobby, sessions: registry, log, fetch: opts.fetch, versions });
   const trustedRuntime = await createTrustedRuntime({ registry: packs, log });
   lobby.trustedRuntime = trustedRuntime;
   // A persisted owner limit overrides the programmatic/env fallback. A null setting means the

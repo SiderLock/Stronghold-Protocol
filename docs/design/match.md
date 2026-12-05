@@ -9,8 +9,13 @@ even though these tiles are passable. Ordinary passable ground remains eligible;
 round's already-marked cells retain their existing restrictions. See META §1.1a and the PR #940 follow-up recording.
 
 投机骰子 (`skill_change_1`) and 追随者们 (`skill_change_2`) each offer one row of every other strategy chain:
-the ACTIVE or PASSIVE row the player would hold now. A chain still on NONE, the chain already held, a 变约 row
-(`auto_chess_effect_replace`) and 追随者们' own per-round choice are left out. See META §1.1a.
+the ACTIVE or PASSIVE row the player would hold now, except a row that can no longer take effect (an opening-only
+passive with no buffs, a preparation-start grant whose rounds have all passed, a bond grant whose bond is not
+playable). A chain still on NONE is left out, except a leading round gate whose next row is
+`skill_transform_char_up_tier` (昆图斯: the draft offers that active row from round 1). The chain already held is
+left out. A 变约 row (`auto_chess_effect_replace`) is left out unless its only other buffs are `skill_gain_bond_char`
+and that bond is playable (歌蕾蒂娅). 追随者们' own per-round choice is left out. Picking a card starts that effect's
+cost and stock fresh; an in-place upgrade keeps the record. See META §1.1a.
 
 ### 6.1 State machine (Match.js)
 
@@ -222,6 +227,19 @@ provisional pool and 自选 stock before the draft, without drawing RNG. Reroll 
 public snapshots, reconnects and input replay retain the choice. Covenant draws and exclusion are unchanged.
 
 ### 6.6 AI players (bot.js)
+
+In the capacity fork's fixed-group co-op rooms, once every online manual player is ready, any bot still waiting
+for its turn to start enters the ordinary preparation queue immediately. During the 1.5-second grace period the
+bot prioritises a playable formation and stops starting speculative battles. An online manual player becoming
+unready or the last such player leaving cancels the deadline. Grouped co-op bounty selection also checks for
+a grounded target the current formation can defeat if the lightest bounty flies and the field lacks anti-air
+attacks. The threshold and formation rules are in [META §1.5](../META.md#15-ai-player-botjs).
+In 规程 these bots retain 渡桥's 专享情报 while none of their deployed operators can roll at the current shop level
+from their group's shared stock or from their own DIY stock.
+
+With at least eight AI-controlled seats, legacy bots may finish their normal-wave search after a verified clear.
+In 险境模拟 (`NORMAL`) the bot also compares candidates for bond layers. On boss rounds every layout reaches the same halfway point
+before the bot chooses which battles to finish. [Preparation and scoring](../META.md#15-ai-player-botjs)
 
 Match selects a trusted server-side implementation through `botStrategies.js`: `opts.botStrategy` (registered ID
 or definition object), then `SP_BOT_STRATEGY`, then `legacy`. `opts.botStrategySeats`, then `SP_BOT_STRATEGY_SEATS`

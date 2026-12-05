@@ -89,6 +89,8 @@ export class MatchIntents {
     this.refreshUniteSkipVote();
     this.markPublic();
     if (on) this.kickBot(ps);
+    else if (this.phase === PHASE.PREP && !ps.botControlled) this.cancelSeatRehearsal(ps.playerId);
+    if (this.phase === PHASE.PREP) this.maybeEndPrep();
     return OK;
   }
 

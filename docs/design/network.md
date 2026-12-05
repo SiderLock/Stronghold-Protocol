@@ -595,6 +595,10 @@ and keep full replay records. Version negotiation/votes and hello identity owner
 
 ### Spectator AI handover (PR #691, §35.100, [ASSUMED])
 
+In the 20-player fork, a former player with a departed seat may join as a spectator if the room opted in, uses original
+gameplay, and has a free spectator seat. The spectator membership governs match delivery and permissions while the
+archived seat remains in the match record. Repeated `room.spectate` requests reuse the same spectator seat.
+
 The host may opt in before the match with `room.setAiTakeover {on}` (default off, co-op only); changing it clears human ready flags. Off, both option/vote keys are omitted from room.state, the client hides the panel, and requests/votes/transfers are refused.
 In an enabled original-content co-op room during PREP, a spectator may send `room.aiRequest {botId}`. A non-default official version uses the same vote; its match host answers the eligibility read and the seat mutation.
 `room.aiVote {voteId, approve}` records one replaceable vote per online, non-autoplay human teammate.

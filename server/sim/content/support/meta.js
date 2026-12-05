@@ -28,7 +28,7 @@ export function registerSupportMeta(registry) {
       if (!ev || !ev.input || typeof ev.input !== 'object') return;
       const hand = ctx.hand();
       const rs = ctx.roundStats();
-      const mates = ctx.teammates();
+      const mates = ctx.teammates('bands');
       const matchBands = [ctx.bandId(), ...mates.map(t => t.bandId())].filter(Boolean);
       // [ASSUMED] 外勤医疗 is a team grant for this match, not an aura revoked when its holder is eliminated.
       // Other team strategies and the teammate contexts still require a living player.

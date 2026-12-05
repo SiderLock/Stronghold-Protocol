@@ -21,14 +21,14 @@ test('release allowlist excludes local art, sidecars and private development not
     'test/helpers/battleHarness.js', 'tools/local-extract/local_skins.py', 'tools/local-extract/skins.py']);
 });
 
-test('current notes summarize both upstream releases and local changes before the download boundary', () => {
+test('current notes name the previous release and summarize the upstream and fork changes', () => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const rel = `docs/releases/${RELEASE}.md`;
   const text = fs.readFileSync(path.join(root, rel), 'utf8');
   const changes = text.split('## 下载与素材边界')[0];
-  assert.match(changes, /releases\/tag\/v0\.3\.3/);
-  assert.match(changes, /releases\/tag\/v0\.4\.0/);
-  assert.match(changes, /规程·序列Ⅰ/);
+  assert.match(changes, /releases\/tag\/v0\.4\.1-20p\.2/);
+  assert.match(changes, /releases\/tag\/v0\.4\.2/);
+  assert.match(changes, /第三期下半/);
   assert.match(changes, /二十人/);
   assert.match(changes, /私人自选库存/);
   for (const [, , href] of markdownLinkMatches(text)) {
