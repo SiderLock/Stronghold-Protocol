@@ -1220,6 +1220,11 @@ export class Lobby {
     }
     if (this.emergency.active) return fail(ERR.SERVER_EMERGENCY);
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
+    // A departed seat stays in the match history. Only rooms that support and opted into AI handover let that
+    // player return as a spectator. roomOf keeps the spectator membership so retries never consume another seat.
+    const former = room.seatOf(session.playerId);
+    const canReturn = former?.left && room.match && room.aiTakeoverEnabled && !room.modded;
+    if ((former && !canReturn) || room.spectatorOf(session.playerId)) return fail(ERR.ROOM_STARTED, 'you left this match');
     const admission = this.assetCacheAdmission(assetCache);
     if (admission) return admission;
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
@@ -2055,8 +2060,9 @@ export class Lobby {
     session.loadoutCs = cs;
     if (!room) return OK;
     const seat = room.seatOf(session.playerId);
-    if (seat) { seat.loadout = loadout; seat.ops = opsSet; seat.loadoutCs = cs; }
-    if (!room.match || !seat) return OK; // a spectator's loadout stays on its session, never reaching the match
+    if (!seat || seat.left) return OK; // a spectator's loadout stays on its session, never reaching the match
+    seat.loadout = loadout; seat.ops = opsSet; seat.loadoutCs = cs;
+    if (!room.match) return OK;
     if (typeof room.match.setLoadout !== 'function') return fail(ERR.ROOM_STARTED, 'stored for the next match');
     let r;
     try {
@@ -2088,8 +2094,9 @@ export class Lobby {
     session.notOwnedCs = cs;
     if (!room) return OK;
     const seat = room.seatOf(session.playerId);
-    if (seat) { seat.notOwned = list; seat.notOwnedCs = cs; }
-    if (room.match && seat) return fail(ERR.ROOM_STARTED, 'stored for the next match');
+    if (!seat || seat.left) return OK;
+    seat.notOwned = list; seat.notOwnedCs = cs;
+    if (room.match) return fail(ERR.ROOM_STARTED, 'stored for the next match');
     return OK;
   }
 
@@ -2108,8 +2115,9 @@ export class Lobby {
     session.diyCs = cs;
     if (!room) return OK;
     const seat = room.seatOf(session.playerId);
-    if (seat) { seat.diy = kept; seat.diyCs = cs; }
-    if (room.match && seat) return fail(ERR.ROOM_STARTED, 'stored for the next match');
+    if (!seat || seat.left) return OK;
+    seat.diy = kept; seat.diyCs = cs;
+    if (room.match) return fail(ERR.ROOM_STARTED, 'stored for the next match');
     return OK;
   }
 
@@ -2140,14 +2148,13 @@ export class Lobby {
     session.skinRandomPool = pool;
     if (!room) return OK;
     const seat = room.seatOf(session.playerId);
-    if (seat) {
-      const changed = !sameSkins(seat.skins, kept);
-      seat.skins = kept;
-      seat.skinRandomPool = pool;
-      // the waiting room's seat cards wear them (room.state seats[].skins, header); a match shows them in its m.public
-      if (changed && !room.match) this.broadcastState(room);
-    }
-    if (!room.match || !seat) return OK;
+    if (!seat || seat.left) return OK;
+    const changed = !sameSkins(seat.skins, kept);
+    seat.skins = kept;
+    seat.skinRandomPool = pool;
+    // the waiting room's seat cards wear them (room.state seats[].skins, header); a match shows them in its m.public
+    if (changed && !room.match) this.broadcastState(room);
+    if (!room.match) return OK;
     // The server's opening roll stays authoritative throughout this match, including a resumed browser's resend.
     // The new pool is saved for the next match; a manual/fixed choice still applies immediately, as before.
     if (pool) return OK;
@@ -2166,7 +2173,7 @@ export class Lobby {
     if (charId && !this.cardAllowed(room, charId)) return fail(ERR.BAD_MSG, 'unknown operator or enemy');
     session.card = charId || null;
     const seat = room ? room.seatOf(session.playerId) : null;
-    if (seat && seat.card !== session.card) {
+    if (seat && !seat.left && seat.card !== session.card) {
       seat.card = session.card;
       this.broadcastState(room);
     }
@@ -2917,12 +2924,12 @@ export class Lobby {
     room.matchKey = null;
     room.replay = null;
     for (const s of room.seats) {
-      if (!s || s.isBot) continue;
+      if (!s || s.isBot || s.left) continue;
       this.clearGrace(s.playerId);
       const session = this.registry.byId(s.playerId);
       if (!session || session.roomCode !== room.code) continue;
       session.roomCode = null;
-      if (s.left || reason === 'empty') continue;
+      if (reason === 'empty') continue;
       if (session.connected) sendSession(session, { t: 'room.closed', reason });
       else session.notice = reason;
     }

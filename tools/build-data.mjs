@@ -52,7 +52,7 @@
 // waves · stages · bosses · config · validation · main.
 
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -1621,6 +1621,46 @@ function buildItems(ctx, effects) {
 
 // ===== bands (策略) ===============================================================================
 
+// An official unlockDesc that is only a string-table key (AutoChessPassModeCnt, …). Chinese sentences are not keys.
+const RAW_UNLOCK_KEY = /^[A-Za-z][A-Za-z0-9_]*$/;
+const UNLOCK_FROM_SLUG = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
+let priorUnlockRows = null;
+
+/**
+ * unlockDesc stored on the band. A real sentence is kept. An ASCII key is not: 第三期下半's bandDataDict
+ * replaced the sentences with keys, one key covers several different sentences, and that pin has no
+ * parameters and no string table for them. A profile may name an earlier version slug
+ * (`unlockDescFrom`); the same bandId's sentence there is the text. A key with no sentence is omitted
+ * so the field never holds the raw key.
+ * @param {string} bandId
+ * @param {string|null|undefined} official
+ * @returns {string|null}
+ */
+function unlockDescOf(bandId, official) {
+  const text = typeof official === 'string' && official ? official : null;
+  if (!text || !RAW_UNLOCK_KEY.test(text)) return text;
+  const slug = PROFILE.unlockDescFrom;
+  if (typeof slug !== 'string' || !UNLOCK_FROM_SLUG.test(slug)) {
+    warn(`band ${bandId}: unlockDesc ${text} is a raw key and this profile has no unlockDescFrom; omitted`);
+    return null;
+  }
+  if (!priorUnlockRows) {
+    const abs = join(ROOT, 'data', 'versions', slug, 'bands.json');
+    try {
+      priorUnlockRows = JSON.parse(readFileSync(abs, 'utf8'));
+    } catch (e) {
+      warn(`unlockDescFrom ${slug} unreadable (${e.message}); raw keys omitted`);
+      priorUnlockRows = {};
+    }
+  }
+  const fallback = priorUnlockRows[bandId]?.unlockDesc;
+  if (typeof fallback !== 'string' || !fallback || RAW_UNLOCK_KEY.test(fallback)) {
+    warn(`band ${bandId}: no Chinese unlockDesc for key ${text} in ${slug}; omitted`);
+    return null;
+  }
+  return fallback;
+}
+
 /**
  * Build data/bands.json: the 40 season strategies. `bondIds` (the bonds a strategy is built around: shared/bandBonds.js
  * over its text and blackboards, needing bonds.json and choices.json pools) is added in main() once those are built.
@@ -1646,7 +1686,7 @@ function buildBands(ctx, effects) {
       buffs: (eff?.buffs || []).map((x) => ({ key: x.key, bb: x.bb, bbStr: x.bbStr })),
       params: eff?.params || {},
       victorCount: b.victorCount, rewardModulus: b.bandRewardModulus ?? 1,
-      unlockDesc: meta.unlockDesc || null,
+      unlockDesc: unlockDescOf(bandId, meta.unlockDesc),
       ...(act.skillInfoDataDict ? { skills: buildBandSkills(ctx, b.effectId, effects) } : {}),
       // 规程 types its strategies (bandType GENERAL 44 / BONDRELEVANT 17: the draft's 盟约型策略 section) and names the
       // bond of a BONDRELEVANT one (relateBondList, folded into bondIds in main()); older seasons have neither and keep
@@ -1737,7 +1777,9 @@ function definedFields(over) {
  */
 const ENEMY_STAT_FIELDS = {
   maxHp: 'maxHp', atk: 'atk', def: 'def', magicResistance: 'res', moveSpeed: 'moveSpeed',
-  baseAttackTime: 'bat', attackSpeed: 'aspd', blockCnt: 'blockCnt', massLevel: 'massLevel',
+  // blockVolume = 占用阻挡数, the block slots the enemy takes, like blockCnt; level overrides use it (卫戍协议's 矩兽:
+  // blockVolume 2, PRTS 更新记录 2026-11-06 「占用阻挡数变为2」, its kit's Overload.block_volume 1 — dropped until round 100)
+  baseAttackTime: 'bat', attackSpeed: 'aspd', blockCnt: 'blockCnt', blockVolume: 'blockCnt', massLevel: 'massLevel',
   hpRecoveryPerSec: 'hpRecoveryPerSec', tauntLevel: 'tauntLevel', epDamageResistance: 'elementDmgRes',
   epResistance: 'elementRes', damageHitratePhysical: 'hitRatePhys', damageHitrateMagical: 'hitRateArts',
   rangeRadius: 'rangeRadius', lifePointReduce: 'lpr',
@@ -2076,7 +2118,7 @@ function buildEnemies(ctx) {
       moveSpeed: cleanNum(mv(at.moveSpeed, 1)), bat: cleanNum(mv(at.baseAttackTime, 1)), aspd: cleanNum(mv(at.attackSpeed, 100)),
       rangeRadius: effectiveRangeRadius(applyWay, rawRangeRadius),
       rawRangeRadius,
-      blockCnt: at.blockCnt?.m_defined ? at.blockCnt.m_value : 1,
+      blockCnt: at.blockVolume?.m_defined && at.blockVolume.m_value > 0 ? at.blockVolume.m_value : at.blockCnt?.m_defined ? at.blockCnt.m_value : 1,
       massLevel: mv(at.massLevel, 0), lpr: mv(data.lifePointReduce, 1),
       hpRecoveryPerSec: cleanNum(mv(at.hpRecoveryPerSec, 0)),
       elementRes: cleanNum(mv(at.epResistance, 0)), elementDmgRes: cleanNum(mv(at.epDamageResistance, 0)),
@@ -3408,6 +3450,16 @@ function dailyMission(c) {
  * Build data/config.json: modes (rounds, timers, shop, enemy scaling), economy, bans, timers,
  * titles, tips, broadcasts, trophies and other global tunables.
  */
+/**
+ * The official default strategy of an automatic assignment, 「华法琳」: band_bldsk in 盟约; 规程 has no band_bldsk, her
+ * strategy there is band_takecare — the band with her icon (icon_bldsk). Else the first band (GitHub #1048: 规程's config
+ * named the missing band_bldsk). @param {Record<string, any>} bands buildBands(...)
+ */
+function timeoutBandOf(bands) {
+  if (bands.band_bldsk) return 'band_bldsk';
+  return Object.keys(bands).find((id) => bands[id]?.iconId === 'icon_bldsk') || Object.keys(bands)[0] || null;
+}
+
 function buildConfig(ctx, waves, stages, bands, chess, items) {
   const { act, ac } = ctx;
   // a mode's active bonds, the ones the season loads: 规程's 入门协议 (mode_training_2) lists 拉特兰 lateranoShip, which
@@ -3570,7 +3622,8 @@ function buildConfig(ctx, waves, stages, bands, chess, items) {
       shopOdds: { model: 'copyWeighted', note: 'each slot draws 1 copy uniformly from remaining pool copies of unbanned visible chess with tier <= shop level; items: same tier shares, then uniform within tier [ASSUMED]' },
       borrowCount: act.constData.borrowCount,
       fallbackBondId: act.constData.fallbackBondId,
-      defaultBandId: 'band_bldsk', defaultStartLp: bands.band_bldsk?.totalHp ?? 28,
+      // the default strategy (华法琳, timeoutBandOf) and its LP: 规程 has no band_bldsk (GitHub #1048, §37.443)
+      defaultBandId: timeoutBandOf(bands), defaultStartLp: bands[timeoutBandOf(bands)]?.totalHp ?? 28,
     },
     lpCapPerRound: act.constData.costPlayerHpLimit ?? 10,
     bossOvertimeAfter: 150, bossOvertimeDrainPerSec: 1,
@@ -3607,7 +3660,7 @@ function buildConfig(ctx, waves, stages, bands, chess, items) {
       rule: PROFILE.config.rules?.bondDraw === 'regulation'
         ? 'solo chooses one of two shuffled core groups; multi greys floor(n/2) cores; banned iff any core is off OR all add-ons are off; add-on counts from recordings (终极 / 规程等级20 5 of 16, 规程等级1 / 极速 2 of 10), the other modes [ASSUMED] alike'
         : 'banned iff every bond of a visible non-DIY chess is in (drawn set D ∪ mode.inactiveBondIds); core = isCore bonds, addon = other bonds with weight > 0; uniform draw' },
-    bandDraft: { skipsPerPlayer: 1, order: 'random', duplicatesAllowed: true, timeoutBandId: 'band_bldsk' },
+    bandDraft: { skipsPerPlayer: 1, order: 'random', duplicatesAllowed: true, timeoutBandId: timeoutBandOf(bands) },
     titles: Object.values(act.playerTitleDataDict || {}).map((t) => ({ id: t.id, picId: t.picId, name: t.txt, ...(titleRules[t.id] || {}) })),
     titleRule: 'each player gets at most one title; each title is used at most once per match; assign by the category where the player ranks best relative to teammates [ASSUMED]',
     tips: (Array.isArray(ac.gameTipsList) ? ac.gameTipsList : Object.values(ac.gameTipsList || {})).map((t) => ({ tip: String(t.tip).trim(), weight: t.weight })),

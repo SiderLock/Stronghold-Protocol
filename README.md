@@ -1,7 +1,7 @@
 ## 卫戍协议 20 人版
 
 本 fork 基于 [sganggs/Stronghold-Protocol](https://github.com/sganggs/Stronghold-Protocol) 原作和 [LongQianChen（龙千尘）的多人分支](https://github.com/LongQianChen/Stronghold-Protocol)，持续维护四个方向：**最多 20 人合作、固定分组玩法、皮肤与特效、网络和移动端体验**。
-2026-12-01 已把上游 [0.4.1](https://github.com/sganggs/Stronghold-Protocol/releases/tag/v0.4.1)（`3af8a386`，2026-12-01 发布，含 0.4.0 的「卫戍协议·规程」赛季，本分支称「规程·序列Ⅰ」）整体合并进来；此前的完整同步基线是 0.3.1，更早的上游改动按需移植；合并之后仍会跟进，但不保证与上游逐提交一致。
+2026-12-05 已将上游 [0.4.2](https://github.com/sganggs/Stronghold-Protocol/releases/tag/v0.4.2)（`41776f6c`，2026-12-04 发布）合入本地 `dev`，接入「第三期下半」。更早的同步与本次适配见 [上游同步记录](docs/development/UPSTREAM.md)。
 
 感谢原作者和龙千尘提供实现基础，也感谢社区开发者公开分享代码与思路。[下方致谢](#开发者致谢与功能来源)列出每位作者提供了什么、我们如何采用。
 
@@ -63,7 +63,7 @@
 
 《明日方舟》季节性自走棋塔防玩法「卫戍协议：盟约」的**非官方同人复刻**：浏览器即开即玩，单人或最多 20 人联机合作。
 
-![version](https://img.shields.io/badge/version-0.4.1-2ea44f)
+![version](https://img.shields.io/badge/version-0.4.2-2ea44f)
 ![license](https://img.shields.io/badge/code%20license-GPL--3.0--or--later-blue)
 ![node](https://img.shields.io/badge/node-22%20%7C%2024-339933)
 
@@ -102,15 +102,16 @@ English summary: [below](#english).
 
 - **独立模拟**（单人）与**同盟模拟**（最多 20 人**合作**，没有 PvP；空位可以加 AI 队友）。
 - 服务器是一个 Node.js 程序，**战斗在各玩家的浏览器里模拟**（和官方一样），服务器只管经济与回合，一台低功耗小主机就能开服。
-- 当前版本 0.4.1：规程大厅按官方录像还原（个人 / 联合模拟开关、「请选择模拟难度」、「更换主题」与效果预览、「协议数据库」与卫戍百科、物资调配处的卡片视图与官方白色面板、「经典界面」开关）；冻河、奥尔佳、国度、塔露拉与医疗阿米娅补上语音，另有一批规则、AI 与表现修正。本分支的二十人容量、固定分组、并行轮选、多轮联防、私人自选库存与多组房间 AI 准备修复（真人全部准备后 AI 最多再等 1.5 秒）都保留。服务器共提供五个官方版本，详见 [CHANGELOG.md](CHANGELOG.md)。
+- 当前版本 0.4.2 新增「第三期下半」，接入 12 月 2 日更新后的盟约、策略、干员、敌人、地图和作战音乐。对局界面支持跟随主题，可露希尔主题包增加棋盘电视。二十人房间支持固定分组、并行轮选、多轮联防和私人自选库存，多组房间真人全部准备后 AI 最多再等 1.5 秒。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 游戏版本
 
-服务器同时提供**五个官方版本**，都随发布包和 Docker 镜像一起提供（`data/versions/`）。大厅默认选中「规程·序列Ⅰ」，右上角的「版本」可以换；不想换版本时不用做任何设置。
+0.4.2 服务器提供**六个官方版本**。大厅默认选中「第三期下半」，可在右上角通过「版本」切换。
 
 | 版本 | 对应的官方活动 | 官方时间（北京时间） | 说明 |
 |---|---|---|---|
-| **规程·序列Ⅰ**（`act3autochess@V3_1`） | 「卫戍协议·规程」序列Ⅰ | 2026-11-08 起 | 0.4.0 起提供，大厅默认；单人是官方的分级（极速模拟与规程等级 1–20） |
+| **第三期下半**（`act3autochess@V3_1_1`） | 「卫戍协议·规程」12 月 2 日更新 | 2026-12-02 起 | 0.4.2 起提供，大厅默认；单人提供极速模拟与规程等级 1–20 |
+| 第三期上半（`act3autochess@V3_1`） | 「卫戍协议·规程」序列Ⅰ | 2026-11-08 至 12-02 | 0.4.0 起提供，原名「规程·序列Ⅰ」 |
 | 第二期下半（`act2autochess`） | 下半期 V2_2 | 2026-03-27 至 04-25 | 0.3.x 的默认版本，`data/*.json` 就是它；四档难度 |
 | 第二期上半（`act2autochess@V2_1`） | 下半期 V2_1 | 2026-03-14 至 03-27 | 预览 |
 | 第一期下半（`act1autochess`） | 上半期 V1_2 | 2025-11-25 至 12-12 | 预览 |
@@ -120,7 +121,7 @@ English summary: [below](#english).
 - **切版本**：由房主发起，在座真人**全部同意**才生效，只有一个真人时立即切换；房间开着改变玩法的插件时不能切换。
 - **预览版本**：第二期上半和第一期的两个版本标「预览」：核心规则已按该版本，悬赏抽取、部分数值和六名敌人的攻击前摇仍是推算；其他语言下，其他版本的干员与盟约文本暂时只有中文。规程也有少量推定项（例如隐秘核心的阈值与战场名），随社区数据或客户端确认修正。
 - **服主**：`SP_VERSIONS` 收窄服务器提供的版本（`SP_VERSIONS=act2autochess` 只开第二期下半，大厅不显示「版本」），`SP_VERSION_DEFAULT` 改默认版本，`SP_MAX_VERSION_HOSTS` 限制版本对局子进程数。非默认版本的对局跑在独立子进程里，第一局开局时才启动，空闲 10 分钟后自动结束，每个约占 100 MB 以上内存。
-- **插件**：0.3.x 的插件在 0.4.0 照常可用；新插件模板写 `>=0.4.0 <0.5.0`。玩法插件要在清单里声明 `versions` 才能进规程房间，没声明的仍只用于第二期下半。
+- **插件**：0.3.x 和 0.4.x 的插件照常可用。新插件模板写 `>=0.4.0 <0.5.0`。玩法插件需通过 `versions` 声明支持的规程版本，省略时适用于第二期下半。
 
 完整的版本差异、房间投票和设置保存方式见[玩法指南 §15](docs/PLAYING.md#15-游戏版本)，开服侧的开关见[部署指南 §11](docs/DEPLOY.md)。
 
@@ -128,7 +129,7 @@ English summary: [below](#english).
 
 - **完整的一局**：确认本局信息 → 策略轮选（40 名策略）→ 14 回合 → 结算称号；险境及以上满足条件时进入第 15 回合「隐秘核心」。
 - **难度与分级**：盟约各版本的独立模拟与同盟都是标准 / 险境 / 绝境 / 终极四档，各自一套参数，均取自官方数据；规程的单人换成官方的分级：极速模拟与规程等级 1 至 20（见[游戏版本](#游戏版本)）。
-- **规程·序列Ⅰ（大厅默认）**：37 名新干员（技能全部实现）、26 个盟约（新增乌萨斯、伊比利亚、莱塔尼亚、聚合）、5 格装备区（放不下的进暂存，休整期结束时清掉）。另有策略指令与换指令、每局随机抽选的盟约（单人按规程等级 1 至 4 把核心盟约分两组选一组，同盟险境以上灰掉一半）、官方整块战场、赛季外观和「选择自编」；结算页按官方写模式名（「规程等级 N」/「极速模拟」）。
+- **规程第三期**：26 个盟约（含乌萨斯、伊比利亚、莱塔尼亚、聚合）、5 格装备区（溢出装备暂存到休整期结束）、策略指令、盟约抽选与「选择自编」。第三期下半新增镜匠、截云、诗怀雅和自选莫菲丝。结算页显示「规程等级 N」或「极速模拟」。
 - **休整期**：招募、刷新、冻结、升级调度中心；整备区与临时整备区；从整备区拖到棋盘部署，用**方向轮盘**选择朝向。同盟模拟的卡池按座位分组共享。
 - **晋升精锐**：3 名同名干员自动合成精锐，并获得一次高一阶的免费招募。
 - **干员与调配**：112 名可招募干员（+ 精锐）及其技能、天赋和特质；开局前可以为每名干员选择携带的技能（283 个技能全部手工实现）和精锐的模组，调配页也可以换成活动「物资调配处」那样的卡片视图。
@@ -184,7 +185,7 @@ npm run setup      # 检查环境，并从公开镜像下载约 720 MB 美术 / 
 npm start          # 启动服务器：http://localhost:3000
 ```
 
-也可以直接运行启动脚本（Windows `scripts\start-windows.bat`，macOS / Linux `scripts/start.sh`）：首次会自动安装依赖、下载素材，然后启动服务器并打开浏览器。五个官方版本默认都开着，大厅默认选中「规程·序列Ⅰ」，右上角有「版本」。启动脚本和 `npm start` 不用加参数。只开第二期下半时设置 `SP_VERSIONS=act2autochess`（大厅不显示版本按钮），详见 [docs/DEPLOY.md](docs/DEPLOY.md) §11。
+也可以直接运行启动脚本（Windows `scripts\start-windows.bat`，macOS / Linux `scripts/start.sh`）：首次会自动安装依赖、下载素材，然后启动服务器并打开浏览器。六个官方版本默认都开着，大厅默认选中「第三期下半」，右上角有「版本」。启动脚本和 `npm start` 不用加参数。只开第二期下半时设置 `SP_VERSIONS=act2autochess`（大厅不显示版本按钮），详见 [docs/DEPLOY.md](docs/DEPLOY.md) §11。
 
 - **本地客户端素材（可选）**：官方 3D 棋盘、官方战斗特效（0.3.0「官方特效」）、部分官方界面图标（交流按钮与表情面板的边框、模组类型图标等）、灼热 / 炽焰源石虫和 39 个召唤物（多数自选召唤物）的官方模型，要从本机的《明日方舟》PC 客户端提取。Windows 原生客户端、macOS 的 CrossOver 或 PlayCover 都可以。
   `npm run setup` 检测到客户端时会询问是否提取，需要 Python 3.8+，依赖装在项目内的 `.venv-extract`，不动系统环境。之后可用 `node tools/setup.mjs --local` 重新提取，或用 `--game "<安装目录或 …/StreamingAssets/AB/Windows>"` 指定路径。
@@ -221,7 +222,7 @@ npm start          # 启动服务器：http://localhost:3000
 | `SP_NO_BROWSER` | 空 | 设为 `1`、`true` 或 `yes`（不区分大小写）时启动脚本不自动打开浏览器 |
 | `SP_BOT_EMOTES` | 空 | AI 队友的对局表情回应（战斗、整备、合成、联防、收礼时即刻的 `m.emote` 广播）；设为 `0` 时整体关闭 |
 | `SP_ASSET_INDEX` | 空 | 素材地址带内容哈希、浏览器长期缓存（0.2.6 起默认开启，哈希存在 `.cache/asset-hashes.json`）；设为 `0` 时关闭，素材清单原样下发 |
-| `SP_VERSIONS` | 不设（五个官方版本都开，大厅默认规程·序列Ⅰ） | 收窄启用的版本：不设置与 `all` 相同；`act2autochess` 只开第二期下半，大厅不显示「版本」；也可写逗号分隔的版本 id（如 `act1autochess,act2autochess@V2_1`）。`SP_VERSION_DEFAULT` 指定默认版本，`SP_MAX_VERSION_HOSTS` 限制版本模拟进程数（空闲时不额外启动进程）。详见 [DEPLOY.md](docs/DEPLOY.md) §11 |
+| `SP_VERSIONS` | 不设（六个官方版本都开，大厅默认第三期下半） | 收窄启用的版本：不设置与 `all` 相同；`act2autochess` 只开第二期下半，大厅不显示「版本」；也可写逗号分隔的版本 id（如 `act1autochess,act2autochess@V2_1`）。`SP_VERSION_DEFAULT` 指定默认版本，`SP_MAX_VERSION_HOSTS` 限制版本模拟进程数（空闲时不额外启动进程）。详见 [DEPLOY.md](docs/DEPLOY.md) §11 |
 | `SP_BOT_STRATEGY_SEATS` | 不设（各席位都用 `SP_BOT_STRATEGY`） | 按席位覆盖 AI 策略：逗号分隔的 `席位:ID`（席位 0–3，ID 须已注册），如 `1:ioleta,3:adaptive`；未列出的席位用 `SP_BOT_STRATEGY`，启动时校验。发布包里选 `external` 的席位同样改用内置 AI。详见 [BOT_STRATEGIES.md](docs/BOT_STRATEGIES.md) |
 | `SP_BOT_STRATEGY` / `SP_EXTERNAL_AI_*` / `SP_LLM_*` | 不设（内置 AI） | 外部 AI 与顾问模式目前只在开发分支上。发布包和 Docker 镜像会忽略这些变量，仍用内置 AI，并打一行日志。详见 [DEPLOY.md](docs/DEPLOY.md) |
 
@@ -414,7 +415,7 @@ node tools/perfbench.mjs --cpu 1,4,6 --profile             # 真实战斗的帧�
 
 An **unofficial, non-commercial fan remake** of Arknights' seasonal auto-chess tower-defense mode *Stronghold Protocol: Alliance*, played in the browser: solo, or up to 20-player co-op (AI teammates can fill seats). Co-op rooms offer 4 / 8 / 10 / 16 / 20 seats, defaulting to 8; see [capacity rules](docs/PLAYER_CAPACITY.md). Combat is simulated in each player's browser, so a low-power PC can host.
 
-- **Versions:** five official seasons ship side by side: 规程·序列Ⅰ (`act3autochess@V3_1`, the lobby default since 0.4.0, whose solo play uses the official 极速模拟 / 规程等级 1–20 levels), 第二期下半 (`act2autochess`), 第二期上半, 第一期下半 and 第一期上半. The lobby's 「版本」 button picks one; a room keeps its own version, and switching it takes a unanimous vote of the humans in it. Servers choose the enabled ones with `SP_VERSIONS` / `SP_VERSION_DEFAULT` — see the 官方版本 section of [docs/DEPLOY.md](docs/DEPLOY.md).
+- **Versions.** Six official versions are available. The lobby defaults to 第三期下半 (`act3autochess@V3_1_1`), and the previous Regulation version appears as 第三期上半 (`act3autochess@V3_1`). Use the lobby's 「版本」 button to pick a version. Switching an existing room takes a unanimous vote of its human players. Servers can set `SP_VERSIONS` and `SP_VERSION_DEFAULT`. See [docs/DEPLOY.md](docs/DEPLOY.md).
 - **Run:** download the full bundle `Stronghold-Protocol-v<version>.zip` (~800 MB, all the art inside, the Chinese, Japanese, English, Korean and own-language operator voices, the official battlefield scenes and the official battle effects included) from [Releases](../../releases/latest) — or the lite one, `…-lite.zip` (~25 MB), which downloads the art (~720 MB) on its first start; from 0.2.1 on, `…-update.zip` holds only the files changed since the earlier 0.2.x releases: stop the server, extract it over an existing 0.2.x folder and start again (the first start deletes the files the new version dropped and verifies the install) — install Node.js 22 or 24, then double-click `scripts\start-windows.bat` (Windows) or run `./scripts/start.sh` (macOS / Linux) and open <http://localhost:3000>. From source: `npm install && npm run setup && npm start` (setup downloads ~720 MB of art from public mirrors, the emotes and the how-to-play pages included; the official 3D board, some official HUD icons, two enemy models and 39 summon models are extracted from a local Arknights client — without one the game uses the 2D board and look-alike stand-ins (the summons show their avatars), and a server can copy `public/assets/local/` and `data/local-assets.json` from the full bundle of the same version).
 - **Languages:** Chinese (the default), English, 日本語, 한국어 and 繁體中文 — switch on the title screen or in Settings. Game texts come from the official clients; the Japanese, Korean and Traditional Chinese interface strings are machine translations (corrections welcome: [docs/I18N.md](docs/I18N.md)). Act3 / 规程 English game texts: Terra Archive ([terra-archive.net](https://terra-archive.net/)), unofficial translation.
 - **Play with friends:** create a co-op room and share the 4-letter key or the `?room=KEY` link. On a LAN, use the address printed at start; otherwise use a virtual-LAN tool, a tunnel or a VPS — see [docs/DEPLOY.md](docs/DEPLOY.md).

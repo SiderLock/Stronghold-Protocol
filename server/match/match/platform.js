@@ -37,7 +37,7 @@ export class MatchPlatform {
    * @returns {{ ok: true } | { error: string, detail?: string }}
    */
   handle(playerId, msg) {
-    const ps = this.players.get(playerId) || this.spectators.get(playerId);
+    const ps = this.spectators.get(playerId) || this.players.get(playerId);
     if (!ps || ps.isBot || ps.left) return fail(ERR.NOT_IN_ROOM);
     return this._handleSeatIntent(ps, msg);
   }

@@ -9,6 +9,7 @@
    3. touch: every small control gets an invisible ≥ 44 px hit area (::before, no layout change); on short touch
       screens (phones) the most used controls also grow visually
    4. reduced motion extras; fullscreen button
+   4b. GPU tile memory on phones and tablets: no backdrop blur, 规程's rays still (§37.413)
    5. 异形屏适配: the player's own edge insets (设置, js/ui/screenFit.js)
    ========================================================================================== */
 
@@ -79,6 +80,12 @@ html:not(.sp-in-match) .toast-host { margin-top: var(--sa-t); }
 .sp-coarse .ewheel__panel .ewheel__nav.is-prev::before { left: auto; right: 0; }
 .sp-coarse .ewheel__panel .ewheel__nav.is-next::before { left: 0; right: auto; }
 .sp-coarse .ewheel__dot::before { inset: -.02rem -.05rem -.2rem; width: auto; height: auto; transform: none; }
+/* The title screen's ⚙ 设置 and ⛶ 全屏 (.4rem squares, .1rem + .06rem apart, after 玩法说明): their centred 44 px hit areas
+   overlapped, and the later one wins — on a phone (844×390, 1rem = 40 px) the right half of the ⚙ toggled fullscreen instead of
+   opening 设置 (round98). On touch screens the two stand .2rem apart and their areas reach half the gap sideways, so each
+   tap lands on the button under the finger. Selectors above the generic rule's specificity. */
+.sp-coarse .title-conn > .fsbtn.title-settings, .sp-coarse .title-conn > .fsbtn.title-fs { margin-left: .2rem; }
+.sp-coarse .title-conn > .fsbtn.title-settings::before, .sp-coarse .title-conn > .fsbtn.title-fs::before { width: calc(100% + .3rem); }
 
 /* Phones in landscape (short touch screens: 1rem ≈ 40 px here): the most used controls grow a little so they are
    comfortable to hit and to read, without changing the official layout. */
@@ -101,7 +108,7 @@ html:not(.sp-in-match) .toast-host { margin-top: var(--sa-t); }
 }
 
 /* ---- 4. misc ------------------------------------------------------------------------------------------------------ */
-.fsbtn { display: grid; place-items: center; padding: 0; background: rgba(8, 11, 10, .85); border: 1px solid var(--line-2); color: var(--text-lo); transition: color var(--t-fast), border-color var(--t-fast); }
+.fsbtn { display: grid; place-items: center; padding: 0; background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px solid var(--line-2); color: var(--text-lo); transition: color var(--t-fast), border-color var(--t-fast); }
 .fsbtn .icon { width: .26rem; height: .26rem; }
 .fsbtn:hover, .fsbtn[aria-pressed="true"] { color: var(--mint-400); border-color: var(--mint-700); }
 .title-fs, .title-settings { width: .4rem; height: .4rem; margin-left: .06rem; }
@@ -193,6 +200,15 @@ html:not(.sp-in-match) .toast-host { margin-top: var(--sa-t); }
 
 .rotate-hint__pwa { pointer-events: auto; margin-top: 6px; }
 .rotate-hint__pwa[hidden] { display: none; }
+
+/* ---- 4b. GPU tile memory (§37.413) ----------------------------------------------------------------------------------
+   Phones and tablets: no backdrop blur behind a veil (each keeps its own tint). A blurred backdrop is one more surface
+   the size of the screen on top of the layers it blurs, drawn again whenever something under it moves — memory that a
+   phone's or tablet's GPU tiles need (panels came up blank or flickering, ui/cover.js). */
+.sp-coarse *, .sp-coarse *::before, .sp-coarse *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* 规程's sun rays hold still here (they turn on a desktop): a turning layer keeps everything drawn over it — the key art,
+   the skyline, the cards, the panels — on GPU layers of its own; still, the lobby's backdrop is one layer */
+.sp-coarse .hub-reg__rays { animation: none; }
 
 /* ---- 5. 异形屏适配 (设置, ui/screenFit.js) ------------------------------------------------------------------------
    The player's own insets for a screen whose cutout / curved edge the browser does not report (or reports wrongly in

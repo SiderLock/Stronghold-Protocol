@@ -91,18 +91,24 @@ test('cached scene geometry matches legacy visible material/lightmap buckets and
     const bytes = readFileSync(new URL(files.bin.path.slice(1), root));
     const chunks = parseSceneChunks(doc, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     const pack = { doc, chunks, groups: sceneGroupRects(chunks) };
-    for (const areas of Object.values(AREAS)) {
+    const pieces = doc.layout === 'pieces';
+    if (pieces) assert.equal(sceneBuckets(pack, AREAS.normal), null, `${name}: no scene without a piece`);
+    const variants = pieces
+      ? Object.keys(doc.pieceGrid).map((group) => ({ areas: AREAS.normal, piece: { group } }))
+      : Object.values(AREAS).map((areas) => ({ areas, piece: null }));
+    for (const { areas, piece } of variants) {
       const expected = new Map();
       for (const c of chunks) {
-        if (c.group && !sceneGroupVisible(pack.groups[c.group], areas)) continue;
+        const visible = piece ? c.group === piece.group : !c.group || sceneGroupVisible(pack.groups[c.group], areas, c.group);
+        if (!visible) continue;
         const key = sceneMaterialKey(c, doc.materials[c.material]);
         if (!expected.has(key)) expected.set(key, []);
         expected.get(key).push(c);
       }
-      const actual = sceneBuckets(pack, areas);
+      const actual = sceneBuckets(pack, areas, piece);
       assert.equal(actual.length, expected.size, name);
       for (const b of actual) assert.deepEqual(b.chunk, mergeSceneChunks(expected.get(b.key)), name);
-      assert.equal(sceneBuckets(pack, areas), actual, 'same visibility reuses merged arrays');
+      assert.equal(sceneBuckets(pack, areas, piece), actual, 'same visibility reuses merged arrays');
     }
   }
   if (!checked) t.skip('no extracted scenes');

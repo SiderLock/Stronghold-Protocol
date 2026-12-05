@@ -7,10 +7,12 @@
 
 import { openZip, normalizePackPath } from './assetPack.js';
 import {
-  BUILTIN_ID, OFFICIAL_PACK_EXT, OFFICIAL_PACK_LIMITS, THEME_LIMITS, applyThemeTo, assessTheme, createVoiceGate,
-  emptyCueState, installedOfficialThemes, officialAssetUrl, officialThemeById, setImportedThemeGroup, stepThemeCues,
-  stripThemePrefix, takeVoiceCues, themePathsOf, themeRelPath, themeRootOf, themeViewSnap,
+  BUILTIN_ID, OFFICIAL_PACK_EXT, OFFICIAL_PACK_LIMITS, THEME_LIMITS, applyThemeTo, assessTheme, assetCssUrl, createVoiceGate,
+  derivedVoiceLangs, emptyCueState, installedOfficialThemes, officialAssetUrl, officialThemeById, setImportedThemeGroup,
+  sliceDeclarations, stepThemeCues, stripThemePrefix, takeVoiceCues, themePathsOf, themeRelPath, themeRootOf, themeViewSnap,
+  themeVoiceLines,
 } from '../../shared/uiTheme.js';
+import { OWN_UI_SLOTS, ownUiCssText, resolveOwnUiSprites } from './ui/ownUi.js';
 
 const DB_NAME = 'sp-ui-themes';
 const DB_STORE = 'packs';
@@ -39,6 +41,25 @@ function voiceStemOf(path) {
   const base = String(path || '').split('/').pop() || '';
   const dot = base.lastIndexOf('.');
   return (dot < 0 ? base : base.slice(0, dot)).toLowerCase();
+}
+
+/** Every path of a dub map (dub → trigger → paths). @param {Record<string, Record<string, string[]>> | null | undefined} langs */
+function dubPaths(langs) {
+  /** @type {string[]} */
+  const out = [];
+  for (const lines of Object.values(langs || {})) for (const paths of Object.values(lines || {})) out.push(...paths);
+  return out;
+}
+
+/**
+ * The dubs a stored record speaks (dub → trigger → paths): its theme.json `voiceLangs`. An imported official pack
+ * without them (the 可露希尔 packs of 0.4.0 / 0.4.1) keeps voice/<dub>/ beside voice/, so they come from its files.
+ * @param {any} rec
+ * @returns {Record<string, Record<string, string[]>>}
+ */
+function recordVoiceLangs(rec) {
+  if (rec?.voiceLangs && typeof rec.voiceLangs === 'object' && Object.keys(rec.voiceLangs).length) return rec.voiceLangs;
+  return rec?.officialPack ? derivedVoiceLangs(rec.voice, (path) => !!rec.files?.[path]) : {};
 }
 
 function withTimeout(p, ms, msg) {
@@ -168,12 +189,12 @@ export function createThemeLibrary(opts = {}) {
       made.set(path, url);
       return url;
     };
-    /** @type {Record<string, { url: string, slice: number[] | null }>} */
+    /** @type {Record<string, { url: string, slice: number[] | null, close?: number[] }>} */
     const images = {};
     for (const [slot, img] of Object.entries(rec.images || {})) {
       const url = urlFor(img.path);
       if (!url) continue;
-      images[slot] = { url, slice: img.slice || null };
+      images[slot] = Array.isArray(img.close) ? { url, slice: img.slice || null, close: img.close } : { url, slice: img.slice || null };
     }
     /** @type {Record<string, { url: string, slice: number[] | null }>} */
     const banners = {};
@@ -195,6 +216,25 @@ export function createThemeLibrary(opts = {}) {
         lines.push(url);
       }
       if (lines.length) voice[key] = lines;
+    }
+    // The other dubs (dub → trigger → URLs); a dub keeps the Chinese clip names, so the character's voice
+    // animations (anims.voice, by stem) are the same.
+    /** @type {Record<string, Record<string, string[]>>} */
+    const voiceLangs = {};
+    for (const [dub, triggers] of Object.entries(recordVoiceLangs(rec))) {
+      /** @type {Record<string, string[]>} */
+      const byTrigger = {};
+      for (const [key, paths] of Object.entries(triggers || {})) {
+        const lines = [];
+        for (const path of paths) {
+          const url = urlFor(path);
+          if (!url) continue;
+          voiceStem[url] = voiceStemOf(path);
+          lines.push(url);
+        }
+        if (lines.length) byTrigger[key] = lines;
+      }
+      if (Object.keys(byTrigger).length) voiceLangs[dub] = byTrigger;
     }
     const thumbnailUrl = rec.thumbnail ? urlFor(rec.thumbnail) : null;
     const previewUrl = rec.preview ? urlFor(rec.preview) : null;
@@ -260,6 +300,7 @@ export function createThemeLibrary(opts = {}) {
       images,
       banners,
       voice,
+      voiceLangs,
       voiceStem,
       character,
       official: rec.official === true,
@@ -455,6 +496,7 @@ export function createThemeLibrary(opts = {}) {
     if (draft.thumbnail) want.add(draft.thumbnail);
     if (draft.preview) want.add(draft.preview);
     for (const lines of Object.values(draft.voice)) for (const path of lines) want.add(path);
+    for (const path of dubPaths(draft.voiceLangs)) want.add(path);
     const sidecars = new Set(draft.character?.spine ? [draft.character.spine.skel, draft.character.spine.atlas] : []);
     // Every listed file keeps a size entry. Only a file the first pass accepted is decoded (or, for the character's
     // skeleton and atlas, kept as bytes: themeSpine.js builds the model from them, §37.232).
@@ -505,6 +547,7 @@ export function createThemeLibrary(opts = {}) {
       for (const tex of report.character.spine.textures) keep.add(tex);
     }
     for (const lines of Object.values(report.voice)) for (const path of lines) keep.add(path);
+    for (const path of dubPaths(report.voiceLangs)) keep.add(path);
     if (report.thumbnail) keep.add(report.thumbnail);
     if (report.preview) keep.add(report.preview);
     for (const path of keep) if (blobs.has(path)) files[path] = blobs.get(path);
@@ -519,6 +562,7 @@ export function createThemeLibrary(opts = {}) {
       images: report.images,
       banners: report.banners,
       voice: report.voice,
+      voiceLangs: report.voiceLangs,
       character: report.character,
       thumbnail: report.thumbnail,
       preview: report.preview,
@@ -621,6 +665,8 @@ export function createThemeLibrary(opts = {}) {
       images: report.images,
       banners: report.banners,
       voice: report.voice,
+      // empty for a pack extracted before theme.json listed its dubs: runtimeOf finds them in voice/<dub>/ (recordVoiceLangs)
+      voiceLangs: report.voiceLangs,
       character: report.character,
       thumbnail: report.thumbnail,
       preview: report.preview,
@@ -788,6 +834,32 @@ export function createThemeLibrary(opts = {}) {
     const report = assessTheme({ jsonText, files: measured, storedCount: 0, replace: true });
     if (!report.ok || report.id !== row.id) return { ok: false, code: report.ok ? 'broken' : (report.code || 'broken') };
     const urlOf = (rel) => officialAssetUrl(row.group, group[rel]);
+    // The dubs: theme.json `voiceLangs` (fetched above with the files it names), else — a group extracted before the
+    // extractor listed them — the voice/<dub>/ files the group lists beside voice/ (derivedVoiceLangs; listed files
+    // only, a URL is never guessed). Audio files of the usual size only.
+    let voiceLangs = report.voiceLangs;
+    if (!Object.keys(voiceLangs).length) {
+      const derived = derivedVoiceLangs(report.voice, (rel) => !!urlOf(rel));
+      /** @type {Record<string, Record<string, string[]>>} */
+      const got = {};
+      for (const [dub, triggers] of Object.entries(derived)) {
+        for (const [key, paths] of Object.entries(triggers)) {
+          for (const rel of paths) {
+            if (!blobs[rel]) {
+              try {
+                const res = await fetchFn(urlOf(rel), { cache: 'no-cache' });
+                if (!res?.ok) continue;
+                const bytes = new Uint8Array(await res.arrayBuffer());
+                if (!(bytes.byteLength > 0) || bytes.byteLength > THEME_LIMITS.audio) continue;
+                blobs[rel] = new Blob([bytes], { type: MIME[extOf(rel)] || 'application/octet-stream' });
+              } catch { continue; }
+            }
+            ((got[dub] ||= {})[key] ||= []).push(rel);
+          }
+        }
+      }
+      voiceLangs = got;
+    }
     let character = report.character || null;
     if (character?.spine) {
       const skel = urlOf(character.spine.skel);
@@ -805,6 +877,7 @@ export function createThemeLibrary(opts = {}) {
       if (path) keep.add(path);
     }
     for (const lines of Object.values(report.voice)) for (const path of lines) keep.add(path);
+    for (const path of dubPaths(voiceLangs)) keep.add(path);
     if (report.thumbnail) keep.add(report.thumbnail);
     if (report.preview) keep.add(report.preview);
     if (character?.image?.path) keep.add(character.image.path);
@@ -820,6 +893,7 @@ export function createThemeLibrary(opts = {}) {
       images: report.images,
       banners: report.banners,
       voice: report.voice,
+      voiceLangs,
       character,
       thumbnail: report.thumbnail,
       preview: report.preview,
@@ -879,6 +953,8 @@ export function createThemeLibrary(opts = {}) {
       groupListeners.add(fn);
       return () => groupListeners.delete(fn);
     },
+    /** The server's local-asset groups (group → entries). Empty until the manifest has loaded. */
+    servedGroups: () => (assetManifest && assetManifest.groups && typeof assetManifest.groups === 'object' ? assetManifest.groups : {}),
     get: (id) => mem.get(id) || null,
     get sessionOnly() { return sessionOnly; },
     get lastReport() { return lastReport; },
@@ -973,17 +1049,187 @@ function applySlotAspects(root, pack, key) {
   }
 }
 
+/** Drop `own_*` pictures so a switched-off 自制界面跟随主题 does not paint them. Explicit `tokens` stay. */
+export function packWithoutOwnSlots(pack) {
+  if (!pack?.images) return pack;
+  let images = null;
+  for (const slot of OWN_UI_SLOTS) {
+    if (!pack.images[slot]) continue;
+    if (!images) images = { ...pack.images };
+    delete images[slot];
+  }
+  return images ? { ...pack, images } : pack;
+}
+
+/**
+ * Write or clear `#sp-own-ui`. `active` is a real pack (not the built-in look). `enabled` is the setting.
+ * @param {Document | { getElementById: Function, createElement: Function, head?: { appendChild: Function }, documentElement?: { appendChild: Function } }} doc
+ * @param {{ colors?: Record<string, string> | null, tokens?: Record<string, string> | null, enabled?: boolean, active?: boolean }} [opts]
+ */
+export function writeOwnUiStyle(doc, { colors = null, tokens = null, enabled = false, active = false } = {}) {
+  if (!doc?.getElementById || !doc.createElement) return '';
+  let el = doc.getElementById('sp-own-ui');
+  if (!el) {
+    el = doc.createElement('style');
+    el.id = 'sp-own-ui';
+    const parent = doc.head || doc.documentElement;
+    if (!parent?.appendChild) return '';
+    parent.appendChild(el);
+  }
+  const text = active && enabled ? ownUiCssText(colors, tokens) : '';
+  el.textContent = text;
+  return text;
+}
+
+/** Properties and dataset tokens this module painted for official own-interface defaults. */
+function blankOwn() {
+  return { props: [], slots: [], slices: [], dialogX: false };
+}
+
+const ownExtras = new WeakMap();
+
+/** The own_* slot a custom property belongs to, or ''. `--sp-own-side-icon` is not one of these. */
+function slotOfOwnProp(name) {
+  if (name.startsWith('--sp-img-')) return name.slice('--sp-img-'.length);
+  if (name.startsWith('--sp-slice-top-')) return name.slice('--sp-slice-top-'.length);
+  if (name.startsWith('--sp-slice-rem-')) return name.slice('--sp-slice-rem-'.length);
+  if (name.startsWith('--sp-slice-px-')) return name.slice('--sp-slice-px-'.length);
+  if (name.startsWith('--sp-slice-')) return name.slice('--sp-slice-'.length);
+  return '';
+}
+
+/**
+ * Drop the previous official defaults. A slot in `keepSlots` was just written by applyThemeTo from the pack's own
+ * image, so its properties and dataset token stay. `--sp-own-side-icon` is ours alone and always goes.
+ * @param {{ style: { removeProperty: Function }, dataset: Record<string, string> }} root
+ * @param {ReadonlySet<string>} keepSlots
+ */
+function clearOwnExtras(root, keepSlots) {
+  const prev = ownExtras.get(root) || blankOwn();
+  const keep = keepSlots || new Set();
+  for (const name of prev.props) {
+    if (name === '--sp-own-side-icon' || name.startsWith('--sp-own-ava-') || name.startsWith('--sp-own-x-')) {
+      root.style.removeProperty(name);
+      continue;
+    }
+    const slot = slotOfOwnProp(name);
+    if (slot && keep.has(slot)) continue;
+    root.style.removeProperty(name);
+  }
+  const dropSlot = new Set(prev.slots.filter((slot) => !keep.has(slot)));
+  const dropSlice = new Set(prev.slices.filter((slot) => !keep.has(slot)));
+  if (dropSlot.size) {
+    const slots = (root.dataset.spSlot || '').split(/\s+/).filter((s) => s && !dropSlot.has(s));
+    if (slots.length) root.dataset.spSlot = slots.join(' ');
+    else delete root.dataset.spSlot;
+  }
+  if (dropSlice.size) {
+    const slices = (root.dataset.spSlice || '').split(/\s+/).filter((s) => s && !dropSlice.has(s));
+    if (slices.length) root.dataset.spSlice = slices.join(' ');
+    else delete root.dataset.spSlice;
+  }
+  delete root.dataset.spOwnAround;
+  // only the flag this function set: a pack's own dialog ✕ (applyThemeTo) stays
+  if (prev.dialogX) delete root.dataset.spOwnDialogX;
+  ownExtras.set(root, blankOwn());
+}
+
+function rememberOwn(root, name) {
+  ownExtras.get(root).props.push(name);
+}
+
+/**
+ * Official default pictures for own_* slots the pack did not name. Clears the previous defaults first.
+ * A missing file paints nothing for that slot. `enabled` false only clears.
+ * @param {{ style: { setProperty: Function, removeProperty: Function }, dataset: Record<string, string> }} root
+ * @param {{ id?: string, images?: Record<string, { url?: string }> } | null} pack
+ * @param {Record<string, Record<string, { path?: string, w?: number, h?: number }>> | null | undefined} groups
+ * @param {{ enabled?: boolean }} [opts]
+ */
+export function applyOfficialOwnSprites(root, pack, groups, { enabled = true } = {}) {
+  if (!root?.style?.setProperty || !root.dataset) return;
+  const official = !!(enabled && pack && officialThemeById(pack.id));
+  const named = new Set();
+  if (official) {
+    for (const slot of OWN_UI_SLOTS) {
+      if (pack.images?.[slot]?.url) named.add(slot);
+    }
+  }
+  clearOwnExtras(root, named);
+  if (!official) return;
+  const resolved = resolveOwnUiSprites(groups, pack.id, named);
+  const slots = new Set((root.dataset.spSlot || '').split(/\s+/).filter(Boolean));
+  const slices = new Set((root.dataset.spSlice || '').split(/\s+/).filter(Boolean));
+  const rec = ownExtras.get(root);
+  for (const slot of OWN_UI_SLOTS) {
+    const info = resolved[slot];
+    if (!info) continue;
+    const css = assetCssUrl(info.url);
+    if (!css) continue;
+    const prop = `--sp-img-${slot}`;
+    root.style.setProperty(prop, css);
+    rememberOwn(root, prop);
+    slots.add(slot);
+    rec.slots.push(slot);
+    if (info.slice) {
+      for (const [name, value] of Object.entries(sliceDeclarations(slot, info.slice))) {
+        root.style.setProperty(name, value);
+        rememberOwn(root, name);
+      }
+      slices.add(slot);
+      rec.slices.push(slot);
+    }
+    if (info.icon) {
+      root.style.setProperty('--sp-own-side-icon', info.icon);
+      rememberOwn(root, '--sp-own-side-icon');
+    }
+    if (info.around && info.slice) {
+      // the frame placed as the official one is around its portrait, scaled to ours (ui-theme.css: --pa units)
+      const [t, r, b, l] = info.slice;
+      const [ot, or, ob, ol] = info.around.out;
+      const vals = { unit: info.around.unit, ot, or, ob, ol, wt: t, wr: r, wb: b, wl: l };
+      for (const [k, v] of Object.entries(vals)) {
+        root.style.setProperty(`--sp-own-ava-${k}`, String(v));
+        rememberOwn(root, `--sp-own-ava-${k}`);
+      }
+      root.dataset.spOwnAround = slot;
+    }
+    if (info.close && info.slice && slot === 'own_dialog') {
+      // the frame draws a ✕: the dialog's close button sits on it (ui-theme.css .modal__x), in sprite units from the corner
+      root.style.setProperty('--sp-own-x-r', String(info.close.right));
+      root.style.setProperty('--sp-own-x-t', String(info.close.top));
+      rememberOwn(root, '--sp-own-x-r');
+      rememberOwn(root, '--sp-own-x-t');
+      root.dataset.spOwnDialogX = '1';
+      rec.dialogX = true;
+    }
+  }
+  if (slots.size) root.dataset.spSlot = [...slots].join(' ');
+  else delete root.dataset.spSlot;
+  if (slices.size) root.dataset.spSlice = [...slices].join(' ');
+  else delete root.dataset.spSlice;
+}
+
+function themeAssetGroups() {
+  const manifest = composeLocalManifest({ groups: library.servedGroups() }, library.importedGroups());
+  return manifest && manifest.groups ? manifest.groups : {};
+}
+
 /** Paint `id`, or the built-in look when the id is empty or the pack is gone. */
 export function applyUiTheme(id) {
   const pack = themePack(id);
-  const key = pack ? `${pack.id}:${pack.rev}` : '';
+  const ownOn = settingsGet().themeOwnUi !== false;
+  const key = pack ? `${pack.id}:${pack.rev}:${ownOn ? 'own' : 'off'}` : '';
   if (key === appliedKey && (pack ? voicePackId === pack.id : voicePackId === '')) return pack;
   appliedKey = key;
   const root = rootEl();
   if (root) {
-    applyThemeTo(root, pack);
+    applyThemeTo(root, ownOn ? pack : packWithoutOwnSlots(pack));
     applySlotAspects(root, pack, key);
+    applyOfficialOwnSprites(root, pack, themeAssetGroups(), { enabled: ownOn });
   }
+  const doc = globalThis.document;
+  if (doc) writeOwnUiStyle(doc, { colors: pack?.colors, tokens: pack?.tokens, enabled: ownOn, active: !!pack });
   if (!pack) {
     stopVoice();
     voicePackId = '';
@@ -1075,9 +1321,11 @@ export function playThemeVoiceLine(url, onEnd = null) {
   return () => { if (gen === voiceGen) stopVoice(); };
 }
 
+/** A trigger's lines in the player's 语音语言 (settings.voiceLang), Chinese where the pack has no such dub (themeVoiceLines). */
 function linesOf(id) {
-  const pack = themePack(settingsGet().uiTheme);
-  return pack?.voice?.[id] || [];
+  const s = settingsGet() || {};
+  const pack = themePack(s.uiTheme);
+  return pack ? themeVoiceLines(pack.voice, pack.voiceLangs, id, s.voiceLang) : [];
 }
 
 function playCues(cues) {
@@ -1095,7 +1343,20 @@ export function noteThemeView(view) {
   const snap = themeViewSnap(view);
   const step = stepThemeCues(cueState, snap);
   cueState = step.state;
-  if (step.cues.length) playCues(step.cues);
+  if (step.cues.length) {
+    playCues(step.cues);
+    for (const fn of cueListeners) {
+      try { fn(step.cues); } catch { /* a listener's failure never stops the cues */ }
+    }
+  }
+}
+
+/** The match cues of noteThemeView, whether or not the pack has a voice for them (the board trap's cheer, §37.456). */
+const cueListeners = new Set();
+/** @param {(cues: string[]) => void} fn @returns {() => void} unsubscribe */
+export function onThemeCues(fn) {
+  cueListeners.add(fn);
+  return () => cueListeners.delete(fn);
 }
 
 /**
