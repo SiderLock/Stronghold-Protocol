@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as nextImmediate, setTimeout as delay } from 'node:timers/promises';
 
 import { startServer, parseRange, acceptsGzip, pickEncoding, parseTrustProxy } from '../server/index.js';
 import { loadData, lookup, getChess, getBond, getBand, getMode, getConfig, INDEXED_FILES } from '../server/data.js';
@@ -1668,7 +1668,7 @@ describe('lobby timers and match interface', () => {
     assert.ok(match.calls.some(([hook]) => hook === 'onLeave'));
     assert.equal(lobby.getRoom(room.code), null, 'last human expiry releases the retained room');
     assert.equal(lobby.stats().rooms, 0);
-    await delay(10); // match disposal follows onEnd on the next macrotask
+    await nextImmediate(); // onEnd queues match disposal with setImmediate
     assert.ok(match.calls.some(([hook]) => hook === 'dispose'));
   });
 });

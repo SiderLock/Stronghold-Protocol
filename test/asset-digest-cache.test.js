@@ -84,6 +84,8 @@ test('malformed, foreign-root and invalid digest caches fall back; unwritable ca
 test('a file replaced after path validation cannot be saved under its old identity', async t => {
   const f = await fixture(t);
   const before = await fs.lstat(f.image, { bigint: true });
-  await fs.writeFile(f.image, 'later');
+  const replacement = f.image + '.tmp';
+  await fs.writeFile(replacement, 'later');
+  await fs.rename(replacement, f.image);
   await assert.rejects(hashAssetFile(f.image, before), /file changed during catalog build/);
 });
