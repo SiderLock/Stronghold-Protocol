@@ -12,18 +12,20 @@ spec.loader.exec_module(rc)
 
 
 class PublicationBoundaryTest(unittest.TestCase):
-    def test_server_notice_keeps_complete_upstream_sections_and_fork_changes(self):
+    def test_server_notice_keeps_complete_current_upstream_section_and_fork_changes(self):
         notes = "# Release\n\n### 本分支新增与修复\n\n- 本分支修复。\n\n以上概括自上游来源。\n\n## 下载与素材边界\n下载说明。"
-        changes = "## 0.3.3 — today\n\n- 完整热修复 @AuthorA\n\n## 0.3.2 — yesterday\n\n### 规则\n\n- 全部规则 @AuthorB\n\n### 工具\n\n- 全部工具\n\n## 0.3.1 — old\n旧日志"
+        heading = f"## {rc.UPSTREAM_VERSION}"
+        changes = f"{heading} — today\n\n- 完整更新 @AuthorA\n\n### 工具\n\n- 全部工具\n\n## 0.3.1 — old\n旧日志"
         body = rc.server_announcement(notes, changes)
-        self.assertIn("- 完整热修复 @AuthorA", body)
+        self.assertIn("- 完整更新 @AuthorA", body)
         self.assertIn("### 工具\n\n- 全部工具", body)
-        self.assertIn("@AuthorB", body)
         self.assertIn("- 本分支修复。", body)
         self.assertNotIn("旧日志", body)
         self.assertNotIn("下载说明", body)
         with self.assertRaises(ValueError):
-            rc.server_announcement(notes, changes.replace("## 0.3.2", "## 0.4.2"))
+            rc.server_announcement(notes, changes.replace(heading, "## 0.0.0"))
+        with self.assertRaises(ValueError):
+            rc.server_announcement(notes, changes + f"\n\n{heading} — duplicate")
 
     def test_bundle_root_notices_keep_local_links(self):
         self.assertEqual(rc.root_doc('[来源](docs/REFERENCES.md) [许可](LICENSE) [官网](https://example.com) [章节](#a)'),
